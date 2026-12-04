@@ -239,11 +239,18 @@ func (d *detector) failing(cmds []Command, steps []Step) []Finding {
 			}
 		}
 
+		// Mark the runs from the first failure to the last, and the run that
+		// ended the streak by passing. Later runs are not part of the loop.
 		var seqs []int
 		for _, r := range g.runs {
-			if !r.At.Before(first.At) {
-				seqs = append(seqs, r.Seq)
+			if r.At.Before(first.At) {
+				continue
 			}
+			if r.At.After(last.At) {
+				seqs = append(seqs, r.Seq) // runs after the last failure all passed
+				break
+			}
+			seqs = append(seqs, r.Seq)
 		}
 		msg := fmt.Sprintf("failed %d times", len(g.fails))
 		if codes := exitCodes(g.fails); codes != "" {

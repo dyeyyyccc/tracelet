@@ -327,6 +327,7 @@ func TestFailingCommandNeverPassed(t *testing.T) {
 func TestFailingCommandThatEventuallyPassed(t *testing.T) {
 	s := newSession(t, nil)
 	s.run(1, "npm test", 1).run(2, "npm test", 1).run(3, "npm test", 1).run(4, "npm test", 0)
+	s.run(5, "npm test", 0) // a later passing run is not part of the loop
 	f := requireFinding(t, s.detect(), "failing")
 	if f.Severity != Medium || !strings.HasSuffix(f.Message, "then passed") || fmt.Sprint(f.Actions) != "[1 2 3 4]" {
 		t.Errorf("got %s (severity %d, actions %v)", f, f.Severity, f.Actions)
