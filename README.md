@@ -3,49 +3,53 @@
 **See what your coding agent actually did to your codebase.**
 
 `tracelet` wraps a coding agent session (Capy, Claude Code, Aider, Codex, or any
-command), records a step-by-step timeline of every file it touched, flags the
-spots where it looks stuck in a loop, and snapshots your repo before and after.
+command), records a step-by-step timeline of every file it touched, reads the
+agent's transcript for prompts, commands, tokens and cost, flags the spots
+where it looks stuck in a loop, and snapshots your repo before and after.
 It's a single Go binary with no account, server or cloud.
 
 ```bash
 tracelet run -l "fix login bug" -- claude   # record a session
 tracelet ls                                  # list sessions in this repo
-tracelet show                                # files + timeline of the latest session
+tracelet show                                # files, loops + timeline of the latest session
+tracelet show -v                             # ... including reads, searches, other tools
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
 ```
 
 ```
 $ tracelet show
-Session #3  fix expired token
+Session #1  fix expired token
   command   claude
-  duration  4m02s
+  duration  3m32s
   exit      ✗ 1
-  changes   1 file +1 -1
+  changes   1 file +4 -1
+  agent     claude-code (<model>)
+  tokens    1.4k output · 35 input · 140.0k cache read · 7.0k cache write
+  cost      $0.37 (as reported by the agent)
 
-  modified  login_test.go  +1 -1   4 edits
+  modified  login.go  +4 -1   3 edits
 
 Possible loops
+  ↻ `go test ./...`
+      failed 3 times (exit 1) and never passed; edits to login.go in between
   ↻ login.go
-      lines 6–8 rewritten 5 times in a row (steps 1, 3, 5, 7, 9)
-      step 9 went back to its original content, undoing the edits in between
-  ↻ login_test.go
-      line 5 rewritten 4 times in a row (steps 2, 4, 6, 8)
-      8 lines changed across 4 edits, but only 2 lines differ from where it started
-  ↻ login.go ↔ login_test.go
-      switched back and forth 4 times (steps 1–9)
+      lines 3–6 rewritten 3 times in a row (steps 1, 2, 3)
 
 Timeline
-↻    +0:00  modified  login.go       +3 -0
-↻    +0:31  modified  login_test.go  +1 -1
-↻    +1:02  modified  login.go       +1 -1
-     ...
-↻    +4:02  modified  login.go       +0 -3
+     +0:00  prompt    “fix the expired-token bug in login.go”
+↻    +0:24  modified  login.go        +4 -1
+↻    +0:51  ran       go test ./...   ✗ exit 1 · 4.1s
+↻    +1:30  modified  login.go        +1 -1
+↻    +1:58  ran       go test ./...   ✗ exit 1 · 3.9s
+↻    +2:36  modified  login.go        +1 -1
+↻    +3:05  ran       go test ./...   ✗ exit 1 · 4.0s
+     +3:31  ran       golangci-lint run  ✓
 ```
 
 ## Loop detection
 
 Agents often get stuck: they edit a function, run the tests, see the same
-failure, and edit it again. tracelet looks for four patterns in the timeline:
+failure, and edit it again. tracelet looks for five patterns:
 
 | Pattern | What it means | Severity |
 |---|---|---|
@@ -53,6 +57,7 @@ failure, and edit it again. tracelet looks for four patterns in the timeline:
 | **rewrite** | 3+ edits in a row changed the same lines (within 2 lines) | medium; high at 4+ |
 | **ping-pong** | 3+ round trips between the same two files, e.g. code ↔ test | medium |
 | **churn** | 4+ edits, and the lines changed add up to 4× or more the file's net change | medium |
+| **failing** | the same command failed 3+ times (needs a transcript) | high if it never passed afterwards, else medium |
 
 These are hints, not verdicts: iterating on a file is normal, and the
 thresholds aim to flag only patterns worth a second look. `tracelet run`
@@ -105,6 +110,37 @@ tracelet exits with the wrapped command's exit code, so it's safe in scripts.
   and records the session without a timeline.
 - `--no-watch` turns the timeline off and keeps only the before/after diff.
 
+## Transcripts
+
+After the agent exits, tracelet looks for transcripts written during the
+session and merges them into the timeline: prompts, shell commands with exit
+codes and durations, file edits, and (with `-v`) reads, searches and other
+tool calls. Token usage and cost appear in `show` and `ls`.
+
+| Agent | How |
+|---|---|
+| **Claude Code** | Read from `~/.claude/projects/*/*.jsonl` (or `$CLAUDE_CONFIG_DIR`). Matched to the session by time window and the repo the agent worked in. Cost is Claude Code's own figure. |
+| **Anything else** (Capy, scripts, hooks) | Append JSON lines to the file in `$TRACELET_EVENTS`, which tracelet sets for the wrapped command. |
+
+```bash
+# from inside an agent, wrapper or hook:
+echo '{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"at":"'"$(date -u +%FT%TZ)"'"}' >> "$TRACELET_EVENTS"
+echo '{"model":"my-model","input_tokens":1200,"output_tokens":300,"cost_usd":0.004}' >> "$TRACELET_EVENTS"
+```
+
+Fields: `at` (RFC 3339, recommended), `agent`, `kind` (`prompt`, `command`,
+`edit`, `read`, `search`, `tool`), `tool`, `summary`, `path`, `failed`,
+`exit_code`, `duration_ms`, `model`, `input_tokens`, `output_tokens`,
+`cache_read_tokens`, `cache_write_tokens`, `cost_usd`. `$TRACELET_SESSION`
+holds the session ID.
+
+`tracelet rescan [id]` reads Claude Code transcripts again for a session, for
+example one recorded with an older version of tracelet.
+
+Limits: if two Claude Code sessions work in the same repo at the same time,
+both are attributed to the tracelet session. Codex, Aider and others need the
+events file until they have a reader.
+
 ## Storage
 
 Sessions live in `~/.local/share/tracelet/tracelet.db` (or
@@ -120,7 +156,8 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 
 - [x] `run` / `ls` / `show` / `diff` with before/after git snapshots
 - [x] File-change timeline during a session (fsnotify)
-- [ ] Parse agent transcripts (prompts, tool calls, tokens, cost)
+- [x] Parse agent transcripts (Claude Code, plus an open events format)
+- [ ] Readers for Codex CLI and Aider transcripts
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
 - [ ] Interactive TUI (Bubble Tea)
 - [ ] `tracelet view`: local web UI in TypeScript
@@ -137,10 +174,11 @@ Layout:
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff)
+cmd/                        cobra commands (run, ls, show, diff, rescan)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline
+internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
 internal/store/             SQLite persistence (pure Go, no cgo)
 internal/gitx/              shared helper for running git
 ```

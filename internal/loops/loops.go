@@ -1,12 +1,13 @@
 // Package loops looks for signs that an agent got stuck, using only a
 // session's file-change timeline.
 //
-// Four patterns are detected:
+// Five patterns are detected:
 //
 //   - revert:    a file returns to content it had earlier (the agent undid itself)
 //   - rewrite:   several edits in a row change the same lines of a file
 //   - ping-pong: the agent keeps alternating between the same two files
 //   - churn:     many lines change across edits but the file barely moves
+//   - failing:   the same command fails again and again (needs a transcript)
 //
 // None of these prove the agent was stuck. Iterating on a file is normal;
 // the thresholds aim to flag only patterns worth a second look.
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dyeyyyccc/tracelet/internal/gitx"
 )
@@ -25,11 +27,21 @@ import (
 // Step is one timeline event, as recorded by the watcher.
 type Step struct {
 	Seq        int
+	At         time.Time
 	Path       string
 	Kind       string // created, modified, deleted
 	Blob       string // content after the step; "" when deleted
 	Insertions int    // -1 for binary
 	Deletions  int
+}
+
+// Command is a shell command the agent ran, from its transcript.
+type Command struct {
+	Seq      int // action sequence number
+	At       time.Time
+	Text     string
+	Failed   bool
+	ExitCode *int
 }
 
 // Severity ranks how strongly a finding suggests a loop.
@@ -44,9 +56,11 @@ const (
 type Finding struct {
 	Kind     string // revert, rewrite, ping-pong, churn
 	Severity Severity
-	Paths    []string
-	Steps    []int  // Seq of the steps involved
-	Message  string // what happened, without the file name (see Subject)
+	Paths    []string  // files, or the command for "failing"
+	Steps    []int     // Seq of the file-change steps involved
+	Actions  []int     // Seq of the transcript actions involved
+	At       time.Time // when the pattern started
+	Message  string    // what happened, without the subject (see Subject)
 }
 
 // Subject names what the finding is about: a file, or "a ↔ b" for ping-pong.
@@ -97,6 +111,7 @@ type Source interface {
 // Config holds detection thresholds. Zero values use the defaults.
 type Config struct {
 	MinRewrites   int // edits in a row on overlapping lines (default 3)
+	MinFailures   int // failures of the same command (default 3)
 	MinPingPong   int // round trips between two files (default 3)
 	MinChurnEdits int // edits to a file before churn is considered (default 4)
 	ChurnRatio    int // total lines changed ÷ net lines changed (default 4)
@@ -110,6 +125,7 @@ func (c Config) withDefaults() Config {
 		}
 	}
 	def(&c.MinRewrites, 3)
+	def(&c.MinFailures, 3)
 	def(&c.MinPingPong, 3)
 	def(&c.MinChurnEdits, 4)
 	def(&c.ChurnRatio, 4)
@@ -136,8 +152,9 @@ func (r Result) HasHigh() bool {
 	return false
 }
 
-// Detect runs every check over a session's steps (in timeline order).
-func Detect(steps []Step, src Source, cfg Config) Result {
+// Detect runs every check over a session's file steps and commands (both
+// in time order). cmds may be nil when there is no transcript.
+func Detect(steps []Step, cmds []Command, src Source, cfg Config) Result {
 	cfg = cfg.withDefaults()
 	d := &detector{cfg: cfg, src: src, byPath: map[string][]Step{}}
 	for _, s := range steps {
@@ -159,16 +176,138 @@ func Detect(steps []Step, src Source, cfg Config) Result {
 		}
 	}
 	res.Findings = append(res.Findings, d.pingPong(steps)...)
+	res.Findings = append(res.Findings, d.failing(cmds, steps)...)
 	res.Incomplete = d.incomplete
 
+	at := map[int]time.Time{}
+	for _, s := range steps {
+		at[s.Seq] = s.At
+	}
+	for i := range res.Findings {
+		if f := &res.Findings[i]; f.At.IsZero() && len(f.Steps) > 0 {
+			f.At = at[f.Steps[0]]
+		}
+	}
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]
 		if a.Severity != b.Severity {
 			return a.Severity > b.Severity
 		}
-		return a.Steps[0] < b.Steps[0]
+		return a.At.Before(b.At)
 	})
 	return res
+}
+
+// failing finds commands that failed MinFailures times or more. It is high
+// severity when the command never passed afterwards: the session ended stuck.
+func (d *detector) failing(cmds []Command, steps []Step) []Finding {
+	type group struct {
+		text  string
+		runs  []Command
+		fails []Command
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, c := range cmds {
+		key := strings.Join(strings.Fields(c.Text), " ")
+		if key == "" {
+			continue
+		}
+		g, ok := groups[key]
+		if !ok {
+			g = &group{text: key}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.runs = append(g.runs, c)
+		if c.Failed {
+			g.fails = append(g.fails, c)
+		}
+	}
+
+	var out []Finding
+	for _, key := range order {
+		g := groups[key]
+		if len(g.fails) < d.cfg.MinFailures {
+			continue
+		}
+		first, last := g.fails[0], g.fails[len(g.fails)-1]
+		passedAfter := false
+		for _, r := range g.runs {
+			if !r.Failed && r.At.After(last.At) {
+				passedAfter = true
+			}
+		}
+
+		var seqs []int
+		for _, r := range g.runs {
+			if !r.At.Before(first.At) {
+				seqs = append(seqs, r.Seq)
+			}
+		}
+		msg := fmt.Sprintf("failed %d times", len(g.fails))
+		if codes := exitCodes(g.fails); codes != "" {
+			msg += " (" + codes + ")"
+		}
+		sev := High
+		if passedAfter {
+			msg += ", then passed"
+			sev = Medium
+		} else {
+			msg += " and never passed"
+		}
+		if files := editedBetween(steps, first.At, last.At); files != "" {
+			msg += "; edits to " + files + " in between"
+		}
+		out = append(out, Finding{
+			Kind: "failing", Severity: sev, Paths: []string{"`" + shorten(g.text, 60) + "`"},
+			Actions: seqs, At: first.At, Message: msg,
+		})
+	}
+	return out
+}
+
+func exitCodes(fails []Command) string {
+	seen := map[int]bool{}
+	var codes []string
+	for _, f := range fails {
+		if f.ExitCode != nil && !seen[*f.ExitCode] {
+			seen[*f.ExitCode] = true
+			codes = append(codes, strconv.Itoa(*f.ExitCode))
+		}
+	}
+	if len(codes) == 0 {
+		return ""
+	}
+	return "exit " + strings.Join(codes, ", ")
+}
+
+// editedBetween names the files changed between two times, e.g.
+// "login.go, token.go and 2 more".
+func editedBetween(steps []Step, from, to time.Time) string {
+	var files []string
+	seen := map[string]bool{}
+	for _, s := range steps {
+		if s.At.After(from) && s.At.Before(to) && !seen[s.Path] {
+			seen[s.Path] = true
+			files = append(files, s.Path)
+		}
+	}
+	switch {
+	case len(files) == 0:
+		return ""
+	case len(files) <= 3:
+		return strings.Join(files, ", ")
+	default:
+		return fmt.Sprintf("%s and %d more", strings.Join(files[:2], ", "), len(files)-2)
+	}
+}
+
+func shorten(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 type detector struct {

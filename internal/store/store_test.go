@@ -115,3 +115,57 @@ func TestListAndLatestFilterByRepo(t *testing.T) {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
 }
+
+func TestTranscriptsAndActions(t *testing.T) {
+	st := openTemp(t)
+	sess := &Session{Repo: "/r", Cwd: "/r", Command: []string{"claude"}, StartedAt: time.Now(), BeforeSHA: "s"}
+	if err := st.Start(sess); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Get(sess.ID); got.CostUSD != nil {
+		t.Error("no transcripts: cost should be nil")
+	}
+
+	c1, c2, exit1 := 0.25, 0.5, 1
+	at := time.Now().Truncate(time.Millisecond)
+	ts := []Transcript{
+		{Agent: "claude-code", File: "/a.jsonl", Models: []string{"m1", "m2"}, Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, CostUSD: &c1},
+		{Agent: "custom", File: "/b.jsonl", CostUSD: &c2},
+		{Agent: "custom", File: "/c.jsonl"}, // unknown cost doesn't erase the total
+	}
+	actions := []Action{
+		{Agent: "claude-code", At: at, Kind: "prompt", Summary: "fix it"},
+		{Agent: "claude-code", At: at.Add(time.Second), Kind: "command", Tool: "Bash", Summary: "go test",
+			Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond},
+	}
+	if err := st.SaveTranscripts(sess.ID, ts, actions); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CostUSD == nil || *got.CostUSD != 0.75 {
+		t.Errorf("session cost = %v, want 0.75", got.CostUSD)
+	}
+	gotTs, _ := st.Transcripts(sess.ID)
+	if len(gotTs) != 3 || len(gotTs[0].Models) != 2 || gotTs[0].CacheWrite != 4 || gotTs[2].CostUSD != nil {
+		t.Errorf("transcripts: %+v", gotTs)
+	}
+	gotActions, _ := st.Actions(sess.ID)
+	if len(gotActions) != 2 || gotActions[1].Seq != 2 || *gotActions[1].ExitCode != 1 ||
+		gotActions[1].Duration != 1500*time.Millisecond || !gotActions[1].Failed || gotActions[0].ExitCode != nil {
+		t.Errorf("actions: %+v", gotActions)
+	}
+
+	// Saving again replaces everything.
+	if err := st.SaveTranscripts(sess.ID, nil, actions[:1]); err != nil {
+		t.Fatal(err)
+	}
+	gotActions, _ = st.Actions(sess.ID)
+	gotTs, _ = st.Transcripts(sess.ID)
+	if len(gotActions) != 1 || len(gotTs) != 0 {
+		t.Errorf("after replace: %d actions, %d transcripts", len(gotActions), len(gotTs))
+	}
+}

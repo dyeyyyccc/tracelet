@@ -40,7 +40,7 @@ func newLsCmd() *cobra.Command {
 			}
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			header := "ID\tSTARTED\tDURATION\tEXIT\tCHANGES\tCOMMAND"
+			header := "ID\tSTARTED\tDURATION\tEXIT\tCHANGES\tCOST\tCOMMAND"
 			if all {
 				header += "\tREPO"
 			}
@@ -50,9 +50,13 @@ func newLsCmd() *cobra.Command {
 				if s.Label != "" {
 					task = s.Label + "  (" + task + ")"
 				}
-				line := fmt.Sprintf("#%d\t%s\t%s\t%s\t%s\t%s",
+				cost := "-"
+				if s.CostUSD != nil {
+					cost = formatCost(*s.CostUSD)
+				}
+				line := fmt.Sprintf("#%d\t%s\t%s\t%s\t%s\t%s\t%s",
 					s.ID, timeAgo(s.StartedAt), formatDuration(s.Duration()),
-					exitLabel(s, false), changeSummary(s), truncate(task, 60))
+					exitLabel(s, false), changeSummary(s), cost, truncate(task, 60))
 				if all {
 					line += "\t" + s.Repo
 				}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dyeyyyccc/tracelet/internal/gitx"
 )
@@ -19,6 +20,7 @@ type session struct {
 	src   *GitSource
 	cur   map[string]string // path -> current blob
 	steps []Step
+	cmds  []Command
 }
 
 const del = "\x00delete"
@@ -59,7 +61,7 @@ func mustGit(t *testing.T, dir string, args ...string) {
 func (s *session) set(path, content string) *session {
 	s.t.Helper()
 	prev, existed := s.cur[path]
-	step := Step{Seq: len(s.steps) + 1, Path: path}
+	step := Step{Seq: len(s.steps) + 1, Path: path, At: base.Add(time.Duration(len(s.steps)+1) * time.Second)}
 	if content == del {
 		step.Kind = "deleted"
 		delete(s.cur, path)
@@ -87,7 +89,19 @@ func (s *session) set(path, content string) *session {
 	return s
 }
 
-func (s *session) detect() Result { return Detect(s.steps, s.src, Config{}) }
+func (s *session) detect() Result { return Detect(s.steps, s.cmds, s.src, Config{}) }
+
+// base is the session start; step N happens N seconds in.
+var base = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+// run records a command at a given second (steps happen at whole seconds,
+// so use half seconds to place a command between steps).
+func (s *session) run(sec float64, text string, exit int) *session {
+	code := exit
+	s.cmds = append(s.cmds, Command{Seq: len(s.cmds) + 1, At: base.Add(time.Duration(sec * float64(time.Second))),
+		Text: text, Failed: exit != 0, ExitCode: &code})
+	return s
+}
 
 // lines returns n numbered lines, with overrides for specific line numbers.
 func lines(n int, overrides map[int]string) string {
@@ -288,5 +302,41 @@ func TestFindingsSortedBySeverityThenStep(t *testing.T) {
 	r := s.detect()
 	if len(r.Findings) < 2 || r.Findings[0].Kind != "revert" {
 		t.Errorf("high severity should come first, got [%s]", kinds(r))
+	}
+}
+
+func TestFailingCommandNeverPassed(t *testing.T) {
+	s := newSession(t, map[string]string{"login.go": lines(40, nil)})
+	s.run(0.5, "go test ./...", 1)
+	s.set("login.go", lines(40, map[int]string{3: "a"}))
+	s.run(1.5, "go  test   ./...", 1) // whitespace differences don't matter
+	s.set("login.go", lines(40, map[int]string{3: "a", 30: "b"}))
+	s.set("token.go", "t\n")
+	s.run(3.5, "go test ./...", 2)
+	s.run(4.0, "go vet ./...", 0)
+
+	f := requireFinding(t, s.detect(), "failing")
+	if f.Severity != High || f.String() != "`go test ./...`: failed 3 times (exit 1, 2) and never passed; edits to login.go, token.go in between" {
+		t.Errorf("got %s (severity %d)", f, f.Severity)
+	}
+	if fmt.Sprint(f.Actions) != "[1 2 3]" {
+		t.Errorf("actions: %v", f.Actions)
+	}
+}
+
+func TestFailingCommandThatEventuallyPassed(t *testing.T) {
+	s := newSession(t, nil)
+	s.run(1, "npm test", 1).run(2, "npm test", 1).run(3, "npm test", 1).run(4, "npm test", 0)
+	f := requireFinding(t, s.detect(), "failing")
+	if f.Severity != Medium || !strings.HasSuffix(f.Message, "then passed") || fmt.Sprint(f.Actions) != "[1 2 3 4]" {
+		t.Errorf("got %s (severity %d, actions %v)", f, f.Severity, f.Actions)
+	}
+}
+
+func TestTwoFailuresAreNormal(t *testing.T) {
+	s := newSession(t, nil)
+	s.run(1, "make", 2).run(2, "make", 2).run(3, "make", 0)
+	if r := s.detect(); len(r.Findings) != 0 {
+		t.Errorf("fail, fail, pass is normal iteration: [%s]", kinds(r))
 	}
 }

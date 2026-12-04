@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver: keeps tracelet a single static binary
@@ -32,6 +33,10 @@ type Session struct {
 	FilesChanged int
 	Insertions   int
 	Deletions    int
+
+	// CostUSD is the total cost reported by the session's transcripts, or
+	// nil if none reported one.
+	CostUSD *float64
 }
 
 // Duration is how long the session ran, or 0 if it never finished.
@@ -59,6 +64,32 @@ type Event struct {
 	Insertions int    // -1 for binary
 	Deletions  int    // -1 for binary
 	Blob       string // git blob after the change; "" when deleted
+}
+
+// Transcript is one agent transcript matched to a session.
+type Transcript struct {
+	Agent      string
+	File       string
+	Models     []string
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+	CostUSD    *float64
+}
+
+// Action is one prompt, command or tool call from a transcript.
+type Action struct {
+	Seq      int
+	Agent    string
+	At       time.Time
+	Kind     string // prompt, command, edit, read, search, tool
+	Tool     string
+	Summary  string
+	Path     string
+	Failed   bool
+	ExitCode *int
+	Duration time.Duration
 }
 
 // Store wraps the SQLite database.
@@ -100,6 +131,34 @@ CREATE TABLE IF NOT EXISTS events (
 	insertions INTEGER NOT NULL,
 	deletions  INTEGER NOT NULL,
 	blob       TEXT    NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS transcripts (
+	session_id         INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	agent              TEXT    NOT NULL,
+	file               TEXT    NOT NULL,
+	models             TEXT    NOT NULL DEFAULT '',  -- comma-separated
+	input_tokens       INTEGER NOT NULL DEFAULT 0,
+	output_tokens      INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_usd           REAL,                         -- NULL when unknown
+	PRIMARY KEY (session_id, file)
+);
+
+CREATE TABLE IF NOT EXISTS actions (
+	session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	seq         INTEGER NOT NULL,
+	agent       TEXT    NOT NULL,
+	at          INTEGER NOT NULL,                    -- unix ms
+	kind        TEXT    NOT NULL,
+	tool        TEXT    NOT NULL DEFAULT '',
+	summary     TEXT    NOT NULL DEFAULT '',
+	path        TEXT    NOT NULL DEFAULT '',
+	failed      INTEGER NOT NULL DEFAULT 0,
+	exit_code   INTEGER,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (session_id, seq)
 );
 `
@@ -207,7 +266,9 @@ func (s *Store) Finish(sess *Session, files []File, events []Event) error {
 }
 
 const selectSession = `SELECT id, repo, cwd, command, label, started_at, ended_at, exit_code,
-	before_sha, after_sha, files_changed, insertions, deletions FROM sessions`
+	before_sha, after_sha, files_changed, insertions, deletions,
+	(SELECT SUM(cost_usd) FROM transcripts t WHERE t.session_id = sessions.id)
+	FROM sessions`
 
 // Get returns one session by ID.
 func (s *Store) Get(id int64) (*Session, error) {
@@ -294,6 +355,103 @@ func (s *Store) Events(sessionID int64) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// SaveTranscripts replaces a session's transcripts and actions. Actions are
+// renumbered in the order given.
+func (s *Store) SaveTranscripts(sessionID int64, ts []Transcript, actions []Action) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"transcripts", "actions"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+	}
+	for _, t := range ts {
+		var cost any
+		if t.CostUSD != nil {
+			cost = *t.CostUSD
+		}
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO transcripts (session_id, agent, file, models, input_tokens, output_tokens,
+			   cache_read_tokens, cache_write_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, t.Agent, t.File, strings.Join(t.Models, ","), t.Input, t.Output, t.CacheRead, t.CacheWrite, cost,
+		); err != nil {
+			return err
+		}
+	}
+	for i, a := range actions {
+		var code any
+		if a.ExitCode != nil {
+			code = *a.ExitCode
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO actions (session_id, seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, i+1, a.Agent, a.At.UnixMilli(), a.Kind, a.Tool, a.Summary, a.Path, a.Failed, code,
+			a.Duration.Milliseconds(),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Transcripts returns the transcripts matched to a session.
+func (s *Store) Transcripts(sessionID int64) ([]Transcript, error) {
+	rows, err := s.db.Query(`SELECT agent, file, models, input_tokens, output_tokens, cache_read_tokens,
+		cache_write_tokens, cost_usd FROM transcripts WHERE session_id = ? ORDER BY agent, file`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Transcript
+	for rows.Next() {
+		var t Transcript
+		var models string
+		var cost sql.NullFloat64
+		if err := rows.Scan(&t.Agent, &t.File, &models, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite, &cost); err != nil {
+			return nil, err
+		}
+		if models != "" {
+			t.Models = strings.Split(models, ",")
+		}
+		if cost.Valid {
+			t.CostUSD = &cost.Float64
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Actions returns a session's actions in order.
+func (s *Store) Actions(sessionID int64) ([]Action, error) {
+	rows, err := s.db.Query(`SELECT seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms
+		FROM actions WHERE session_id = ? ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Action
+	for rows.Next() {
+		var a Action
+		var atMs, durMs int64
+		var code sql.NullInt64
+		if err := rows.Scan(&a.Seq, &a.Agent, &atMs, &a.Kind, &a.Tool, &a.Summary, &a.Path, &a.Failed, &code, &durMs); err != nil {
+			return nil, err
+		}
+		a.At = time.UnixMilli(atMs)
+		a.Duration = time.Duration(durMs) * time.Millisecond
+		if code.Valid {
+			c := int(code.Int64)
+			a.ExitCode = &c
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 type scanner interface{ Scan(dest ...any) error }
 
 func scanSession(row scanner) (*Session, error) {
@@ -303,10 +461,14 @@ func scanSession(row scanner) (*Session, error) {
 		startedMs int64
 		endedMs   sql.NullInt64
 		exitCode  sql.NullInt64
+		cost      sql.NullFloat64
 	)
 	if err := row.Scan(&sess.ID, &sess.Repo, &sess.Cwd, &cmd, &sess.Label, &startedMs, &endedMs, &exitCode,
-		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions); err != nil {
+		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions, &cost); err != nil {
 		return nil, err
+	}
+	if cost.Valid {
+		sess.CostUSD = &cost.Float64
 	}
 	if err := json.Unmarshal([]byte(cmd), &sess.Command); err != nil {
 		return nil, fmt.Errorf("session %d: bad command: %w", sess.ID, err)

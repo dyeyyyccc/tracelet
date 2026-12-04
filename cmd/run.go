@@ -13,6 +13,7 @@ import (
 
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
+	"github.com/dyeyyyccc/tracelet/internal/transcript"
 	"github.com/dyeyyyccc/tracelet/internal/watch"
 )
 
@@ -23,7 +24,7 @@ func newRunCmd() *cobra.Command {
 		Use:   "run [flags] -- <command> [args...]",
 		Short: "Run a command (usually a coding agent) and record what it changed",
 		Example: `  tracelet run -- claude
-  tracelet run -l "fix login bug" -- aider --model sonnet`,
+  tracelet run -l "fix login bug" -- aider --yes`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSession(label, !noWatch, args)
@@ -66,6 +67,21 @@ func runSession(label string, watchFiles bool, argv []string) error {
 			rec = nil
 		}
 	}
+	stopWatching := func() {
+		if rec != nil {
+			rec.Stop()
+		}
+	}
+
+	// Any agent or hook can report actions, tokens and cost by appending
+	// JSON lines to this file (see internal/transcript/events.go).
+	eventsFile, err := os.CreateTemp("", "tracelet-events-*.jsonl")
+	if err != nil {
+		stopWatching()
+		return err
+	}
+	eventsFile.Close()
+	defer os.Remove(eventsFile.Name())
 
 	// StartedAt is taken after setup so durations and timeline offsets
 	// measure the agent, not tracelet.
@@ -74,20 +90,19 @@ func runSession(label string, watchFiles bool, argv []string) error {
 		StartedAt: time.Now(), BeforeSHA: before,
 	}
 	if err := st.Start(sess); err != nil {
-		if rec != nil {
-			rec.Stop()
-		}
+		stopWatching()
 		return err
 	}
 	if err := snapshot.Pin(repo, fmt.Sprintf("refs/tracelet/%d/before", sess.ID), before); err != nil {
-		if rec != nil {
-			rec.Stop()
-		}
+		stopWatching()
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 
-	code := runChild(argv)
+	code := runChild(argv, []string{
+		transcript.EventsEnv + "=" + eventsFile.Name(),
+		fmt.Sprintf("%s=%d", transcript.SessionEnv, sess.ID),
+	})
 	end := time.Now()
 
 	var events []store.Event
@@ -98,7 +113,7 @@ func runSession(label string, watchFiles bool, argv []string) error {
 		}
 		events = make([]store.Event, len(watched))
 		for i, e := range watched {
-			events[i] = store.Event{At: e.At, Path: e.Path, Kind: string(e.Kind),
+			events[i] = store.Event{Seq: i + 1, At: e.At, Path: e.Path, Kind: string(e.Kind),
 				Insertions: e.Insertions, Deletions: e.Deletions, Blob: e.Blob}
 		}
 	}
@@ -132,40 +147,55 @@ func runSession(label string, watchFiles bool, argv []string) error {
 		fmt.Fprintf(os.Stderr, "tracelet: warning: could not pin timeline contents: %v\n", err)
 	}
 
-	if len(events) > 0 {
-		for i := range events {
-			events[i].Seq = i + 1 // as stored by Finish
-		}
-		res, err := detectLoops(sess, events)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "tracelet: warning: %v\n", err)
-		}
-		// One line per file: its most severe finding.
-		groups := res.Groups()
-		for i, g := range groups {
-			if i == 3 {
-				fmt.Fprintf(os.Stderr, "tracelet: … and %d more\n", len(groups)-3)
-				break
-			}
-			fmt.Fprintf(os.Stderr, "tracelet: %s possible loop in %s\n", severityMark(g.Severity), g.Findings[0])
-		}
+	actions, warnings, err := collectTranscripts(st, sess, eventsFile.Name(), nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: warning: transcripts not saved: %v\n", err)
 	}
-	steps := ""
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "tracelet: warning: %s\n", w)
+	}
+	if sess, err = st.Get(sess.ID); err != nil { // reload for the cost total
+		return err
+	}
+
+	res, err := detectLoops(sess, events, actions)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: warning: %v\n", err)
+	}
+	// One line per subject (file or command): its most severe finding.
+	groups := res.Groups()
+	for i, g := range groups {
+		if i == 3 {
+			fmt.Fprintf(os.Stderr, "tracelet: … and %d more\n", len(groups)-3)
+			break
+		}
+		fmt.Fprintf(os.Stderr, "tracelet: %s possible loop in %s\n", severityMark(g.Severity), g.Findings[0])
+	}
+
+	extra := ""
 	if rec != nil {
-		steps = fmt.Sprintf(" · %d %s", len(events), plural(len(events), "step", "steps"))
+		extra += fmt.Sprintf(" · %d %s", len(events), plural(len(events), "step", "steps"))
+	}
+	if n := countKind(actions, transcript.Command); n > 0 {
+		extra += fmt.Sprintf(" · %d %s", n, plural(n, "command", "commands"))
+	}
+	if sess.CostUSD != nil {
+		extra += " · " + formatCost(*sess.CostUSD)
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s%s · exit %d   (tracelet show %d)\n",
-		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), steps, code, sess.ID)
+		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), extra, code, sess.ID)
 	if code != 0 {
 		return &ExitError{Code: code}
 	}
 	return nil
 }
 
-// runChild runs argv attached to the terminal and returns its exit code.
-func runChild(argv []string) int {
+// runChild runs argv attached to the terminal, with extra environment
+// variables, and returns its exit code.
+func runChild(argv, env []string) int {
 	child := exec.Command(argv[0], argv[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	child.Env = append(os.Environ(), env...)
 
 	// Ctrl+C reaches the child directly (same foreground process group), so
 	// tracelet just survives it to take the "after" snapshot. SIGTERM aimed
