@@ -11,7 +11,7 @@ It's a single Go binary with no account, server or cloud.
 **Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/
 
 ```bash
-tracelet run -l "fix login bug" -- claude   # record a session
+tracelet run -l "fix login bug" -- claude    # record a session
 tracelet ls                                  # list sessions in this repo
 tracelet show                                # files, loops + timeline of the latest session
 tracelet show -v                             # ... including reads, searches, other tools
