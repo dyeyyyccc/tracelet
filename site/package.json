@@ -1,0 +1,21 @@
+{
+  "name": "tracelet-site",
+  "private": true,
+  "description": "tracelet's landing page. Exported as static files to out/ and published to GitHub Pages.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "check": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  }
+}

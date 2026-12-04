@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/dyeyyyccc/tracelet/cmd.Version=$(VERSION)
 
-.PHONY: build test install clean web web-check
+.PHONY: build test install clean web web-check site site-dev
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/tracelet .
@@ -20,5 +20,13 @@ web:
 web-check:
 	cd web && npm run check && npm test
 
+# The landing page (Next.js). CI builds and publishes it; this builds it
+# locally into site/out.
+site:
+	cd site && npm ci && npm run check && npm run build
+
+site-dev:
+	cd site && npm run dev
+
 clean:
-	rm -rf bin dist
+	rm -rf bin dist site/out site/.next

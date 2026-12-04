@@ -350,10 +350,16 @@ Its look comes from a design canvas in Doop ("tracelet view — web UI"):
 the tokens at the top of `web/src/styles.css` and the builders in
 `web/src/ui.ts` match the canvas's tokens and components.
 
-The landing page is static HTML and CSS in `site/`, designed on the same
-canvas (page "Landing page"). `.github/workflows/pages.yml` publishes it to
-GitHub Pages on every push to `main` that touches `site/`. Its screenshots
-come from an example repo, not a real project.
+The landing page is a Next.js app in `site/`, designed on the same canvas
+(page "Landing page"). It is exported as static files, and
+`.github/workflows/pages.yml` publishes it to GitHub Pages on every push to
+`main` that touches `site/`. Its screenshots come from an example repo, not a
+real project.
+
+```bash
+make site-dev     # http://localhost:3000
+make site         # npm ci, typecheck, static export into site/out
+```
 
 Layout:
 
@@ -371,7 +377,7 @@ internal/report/            loads a session and builds its timeline, loops and d
 internal/tui/               interactive browser (Bubble Tea)
 internal/web/               `view`'s HTTP server and JSON API; embeds dist/
 web/                        the web UI (TypeScript, built into internal/web/dist)
-site/                       the landing page, published to GitHub Pages
+site/                       the landing page (Next.js), published to GitHub Pages
 internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```
