@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/dyeyyyccc/tracelet/internal/live"
 	"github.com/dyeyyyccc/tracelet/internal/report"
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
@@ -21,6 +23,7 @@ import (
 func newRunCmd() *cobra.Command {
 	var label string
 	var noWatch bool
+	var alerts string
 	c := &cobra.Command{
 		Use:   "run [flags] -- <command> [args...]",
 		Short: "Run a command (usually a coding agent) and record what it changed",
@@ -28,7 +31,7 @@ func newRunCmd() *cobra.Command {
   tracelet run -l "fix login bug" -- aider --yes`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSession(label, !noWatch, args)
+			return runSession(label, !noWatch, alerts, args)
 		},
 	}
 	// Everything after the first positional argument belongs to the wrapped
@@ -36,12 +39,18 @@ func newRunCmd() *cobra.Command {
 	c.Flags().SetInterspersed(false)
 	c.Flags().StringVarP(&label, "label", "l", "", "short description of the task")
 	c.Flags().BoolVar(&noWatch, "no-watch", false, "don't record a file-change timeline (only the before/after diff)")
+	c.Flags().StringVar(&alerts, "alerts", "auto", alertsHelp)
 	return c
 }
 
-func runSession(label string, watchFiles bool, argv []string) error {
+func runSession(label string, watchFiles bool, alerts string, argv []string) error {
 	repo, err := currentRepo()
 	if err != nil {
+		return err
+	}
+	// Check --alerts before starting anything. The sink needs the session's
+	// start time, so it is built later.
+	if _, err := alertSink(alerts, time.Time{}); err != nil {
 		return err
 	}
 	cwd, err := os.Getwd()
@@ -61,9 +70,17 @@ func runSession(label string, watchFiles bool, argv []string) error {
 
 	// The timeline is best-effort: if the watcher can't start (e.g. the OS
 	// watch limit is too low for a huge repo), still record the session.
+	// Steps reach the live monitor through mon once it exists; the watcher
+	// starts first so it is ready before the agent is.
+	var mon atomic.Pointer[live.Monitor]
 	var rec *watch.Recorder
 	if watchFiles {
-		if rec, err = watch.Start(repo, before, watch.Options{}); err != nil {
+		opts := watch.Options{OnEvent: func(e watch.Event) {
+			if m := mon.Load(); m != nil {
+				m.AddStep(e)
+			}
+		}}
+		if rec, err = watch.Start(repo, before, opts); err != nil {
 			fmt.Fprintf(os.Stderr, "tracelet: timeline disabled: %v\n", err)
 			rec = nil
 		}
@@ -100,11 +117,47 @@ func runSession(label string, watchFiles bool, argv []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 
-	code := runChild(argv, []string{
+	// Live alerts are best-effort: the full report still comes at the end.
+	// Each alert goes to the user (per --alerts) and to an inbox the agent
+	// reads through `tracelet hook`.
+	var inbox *live.Inbox
+	if dir, err := os.MkdirTemp("", "tracelet-alerts-*"); err == nil {
+		inbox = &live.Inbox{Dir: dir}
+		defer os.RemoveAll(dir)
+	}
+	userSink, _ := alertSink(alerts, sess.StartedAt)
+	notify := func(a live.Alert) {
+		if userSink != nil {
+			userSink(a)
+		}
+		if inbox != nil {
+			_ = inbox.Put(a)
+		}
+	}
+	m, err := live.New(live.Config{
+		Repo: repo, Before: before, Start: sess.StartedAt, Notify: notify,
+		Readers: []transcript.Reader{transcript.ClaudeCode{}, transcript.Events{File: eventsFile.Name()}},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: live alerts off: %v\n", err)
+	} else {
+		mon.Store(m)
+		m.Start()
+		defer m.Stop()
+	}
+
+	env := []string{
 		transcript.EventsEnv + "=" + eventsFile.Name(),
 		fmt.Sprintf("%s=%d", transcript.SessionEnv, sess.ID),
-	})
+	}
+	if inbox != nil {
+		env = append(env, live.InboxEnv+"="+inbox.Dir)
+	}
+	code := runChild(argv, env)
 	end := time.Now()
+	if m := mon.Load(); m != nil {
+		m.Stop() // the end-of-session report takes over
+	}
 
 	var events []store.Event
 	if rec != nil {
@@ -192,6 +245,11 @@ func runSession(label string, watchFiles bool, argv []string) error {
 	}
 	if sess.CostUSD != nil {
 		extra += " · " + formatCost(*sess.CostUSD)
+	}
+	if inbox != nil {
+		if n := inbox.Delivered(); n > 0 {
+			fmt.Fprintf(os.Stderr, "tracelet: told the agent about %d %s while it ran\n", n, plural(n, "finding", "findings"))
+		}
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s%s · exit %d   (tracelet show %d)\n",
 		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), extra, code, sess.ID)
