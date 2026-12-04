@@ -17,6 +17,7 @@ tracelet diff 3 -- internal/auth             # full diff of session 3, filtered 
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
 tracelet tui                                 # browse sessions, timelines and diffs
 tracelet rules                               # check this repo's .tracelet.yml
+tracelet hook install                        # let Claude Code hear about loops as they happen
 ```
 
 ```
@@ -95,6 +96,33 @@ Values combine, e.g. `--alerts notify,stderr`. A full-screen agent such as
 Claude Code redraws over terminal lines, so desktop notifications work best
 there. Rules with `unless_ran` wait for the end of the session, since the
 agent may still be about to run the command.
+
+### Telling the agent
+
+Alerts can also go to the agent itself, so it changes course without you.
+For Claude Code, install tracelet's hook once per repo:
+
+```bash
+tracelet hook install          # .claude/settings.local.json: this repo, just you
+tracelet hook install --user   # ~/.claude/settings.json: every repo
+```
+
+During `tracelet run -- claude`, after each tool call the hook hands Claude
+any new alerts as context:
+
+```
+tracelet, which is recording this session, noticed:
+- Possible loop: `go test ./...`: failed 3 times (exit 1) and never passed; edits to cart.go in between
+If you are repeating the same fix, stop and re-read the error, check your assumptions,
+or try a different approach before editing again.
+```
+
+Each alert is delivered once, usually with the tool call after the one that
+caused it. Outside a tracelet session the hook does nothing, so it's safe to
+leave installed. `tracelet hook uninstall` removes it and leaves your other
+settings alone. Other agents can use the same alerts: each is a JSON file
+(`000001.json`, ...) in the folder named by `$TRACELET_ALERTS`; rename one to
+`.sent` to claim it.
 
 ## Repo rules
 
@@ -272,7 +300,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
 - [x] Interactive TUI (Bubble Tea)
 - [x] Repo rules (`.tracelet.yml`)
-- [x] Live alerts while the agent runs
+- [x] Live alerts while the agent runs, to you and to the agent (Claude Code hook)
 - [ ] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 
@@ -287,7 +315,7 @@ Layout:
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff, rescan, rules, tui)
+cmd/                        cobra commands (run, ls, show, diff, rescan, rules, hook, tui)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline

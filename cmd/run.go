@@ -118,24 +118,42 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 
 	// Live alerts are best-effort: the full report still comes at the end.
-	if notify, _ := alertSink(alerts, sess.StartedAt); notify != nil {
-		m, err := live.New(live.Config{
-			Repo: repo, Before: before, Start: sess.StartedAt, Notify: notify,
-			Readers: []transcript.Reader{transcript.ClaudeCode{}, transcript.Events{File: eventsFile.Name()}},
-		})
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "tracelet: live alerts off: %v\n", err)
-		} else {
-			mon.Store(m)
-			m.Start()
-			defer m.Stop()
+	// Each alert goes to the user (per --alerts) and to an inbox the agent
+	// reads through `tracelet hook`.
+	var inbox *live.Inbox
+	if dir, err := os.MkdirTemp("", "tracelet-alerts-*"); err == nil {
+		inbox = &live.Inbox{Dir: dir}
+		defer os.RemoveAll(dir)
+	}
+	userSink, _ := alertSink(alerts, sess.StartedAt)
+	notify := func(a live.Alert) {
+		if userSink != nil {
+			userSink(a)
+		}
+		if inbox != nil {
+			_ = inbox.Put(a)
 		}
 	}
+	m, err := live.New(live.Config{
+		Repo: repo, Before: before, Start: sess.StartedAt, Notify: notify,
+		Readers: []transcript.Reader{transcript.ClaudeCode{}, transcript.Events{File: eventsFile.Name()}},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: live alerts off: %v\n", err)
+	} else {
+		mon.Store(m)
+		m.Start()
+		defer m.Stop()
+	}
 
-	code := runChild(argv, []string{
+	env := []string{
 		transcript.EventsEnv + "=" + eventsFile.Name(),
 		fmt.Sprintf("%s=%d", transcript.SessionEnv, sess.ID),
-	})
+	}
+	if inbox != nil {
+		env = append(env, live.InboxEnv+"="+inbox.Dir)
+	}
+	code := runChild(argv, env)
 	end := time.Now()
 	if m := mon.Load(); m != nil {
 		m.Stop() // the end-of-session report takes over
@@ -227,6 +245,11 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	}
 	if sess.CostUSD != nil {
 		extra += " · " + formatCost(*sess.CostUSD)
+	}
+	if inbox != nil {
+		if n := inbox.Delivered(); n > 0 {
+			fmt.Fprintf(os.Stderr, "tracelet: told the agent about %d %s while it ran\n", n, plural(n, "finding", "findings"))
+		}
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s%s · exit %d   (tracelet show %d)\n",
 		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), extra, code, sess.ID)
