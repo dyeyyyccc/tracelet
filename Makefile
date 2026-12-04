@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/dyeyyyccc/tracelet/cmd.Version=$(VERSION)
 
-.PHONY: build test install clean web web-check site site-dev
+.PHONY: build test install clean web web-check release-snapshot site site-dev
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/tracelet .
@@ -27,6 +27,10 @@ site:
 
 site-dev:
 	cd site && npm run dev
+
+# Builds every release target into dist/ without publishing anything.
+release-snapshot:
+	goreleaser release --snapshot --clean
 
 clean:
 	rm -rf bin dist site/out site/.next

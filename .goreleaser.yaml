@@ -1,0 +1,95 @@
+# Release builds: push a tag like v0.1.0 and .github/workflows/release.yml
+# runs `goreleaser release`. Try it locally with
+#   goreleaser release --snapshot --clean
+version: 2
+
+project_name: tracelet
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - main: .
+    binary: tracelet
+    env:
+      # modernc.org/sqlite is pure Go, so no C toolchain is needed.
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/dyeyyyccc/tracelet/cmd.Version=v{{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^chore:"
+      - "^test:"
+      - "^Merge "
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Other changes
+      order: 999
+
+release:
+  prerelease: auto
+  footer: |
+    ## Install
+
+    ```bash
+    brew install --cask dyeyyyccc/tap/tracelet
+    ```
+
+    or `go install github.com/dyeyyyccc/tracelet@{{ .Tag }}`, or download an
+    archive below. tracelet needs `git` on your `PATH`.
+
+# Homebrew: publishes Casks/tracelet.rb to github.com/dyeyyyccc/homebrew-tap.
+# Skipped when the HOMEBREW_TAP_GITHUB_TOKEN secret isn't set, so a release
+# still works before the tap exists.
+homebrew_casks:
+  - name: tracelet
+    binaries: [tracelet]
+    directory: Casks
+    homepage: https://github.com/dyeyyyccc/tracelet
+    description: Records what coding agents do to your repo, and flags loops and broken repo rules
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}auto{{ else }}true{{ end }}'
+    repository:
+      owner: dyeyyyccc
+      name: homebrew-tap
+      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+    commit_author:
+      name: dyeyyyccc
+      email: 201382713+dyeyyyccc@users.noreply.github.com
+    hooks:
+      post:
+        # The binaries aren't signed or notarized, so macOS would refuse to
+        # run them; drop the quarantine flag Homebrew sets on downloads.
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tracelet"]
+          end

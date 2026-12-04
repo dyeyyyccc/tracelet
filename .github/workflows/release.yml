@@ -1,0 +1,34 @@
+# Publishes a GitHub release with binaries for Linux, macOS and Windows when
+# a version tag is pushed:
+#   git tag v0.1.0 && git push origin v0.1.0
+# For the Homebrew cask, add a HOMEBREW_TAP_GITHUB_TOKEN secret (see README,
+# "Releasing"); without it the release still happens and the tap is skipped.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the changelog needs the history
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

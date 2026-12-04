@@ -1,0 +1,67 @@
+# Tests the Go code and the web UI, and builds every release target with
+# GoReleaser (without publishing anything) so a broken release config shows
+# up before a tag is pushed.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [site/**]
+  pull_request:
+    paths-ignore: [site/**]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # The built UI is committed (go install can't run npm); make sure it
+      # matches the source.
+      - run: npm run build
+      - name: internal/web/dist is up to date
+        run: git diff --exit-code -- ../internal/web/dist || (echo "Run 'make web' and commit internal/web/dist." && exit 1)
+
+  release-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+      - run: ls -l dist && ./dist/tracelet_linux_amd64_v1/tracelet --version

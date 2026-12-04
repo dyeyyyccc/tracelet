@@ -244,11 +244,21 @@ name, and loads nothing from the network: fonts and code are in the binary.
 
 ## Install
 
+With Homebrew (macOS and Linux):
+
+```bash
+brew install --cask dyeyyyccc/tap/tracelet
+```
+
+With Go 1.26+:
+
 ```bash
 go install github.com/dyeyyyccc/tracelet@latest
 ```
 
-Or from source: `make build` puts the binary in `bin/tracelet`.
+Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
+[releases page](https://github.com/dyeyyyccc/tracelet/releases), or build from
+source: `make build` puts the binary in `bin/tracelet`.
 
 Requires `git` on your `PATH`.
 
@@ -339,7 +349,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Live alerts while the agent runs, to you and to the agent (Claude Code hook)
 - [x] Follow a running session live in the TUI and the web UI
 - [x] `tracelet view`: local web UI in TypeScript
-- [ ] Releases via GoReleaser and Homebrew
+- [x] Releases via GoReleaser and Homebrew
 
 ## Development
 
@@ -360,6 +370,28 @@ cd web && npm run watch   # rebuild on save while developing
 Its look comes from a design canvas in Doop ("tracelet view — web UI"):
 the tokens at the top of `web/src/styles.css` and the builders in
 `web/src/ui.ts` match the canvas's tokens and components.
+
+### Releasing
+
+Releases are built by [GoReleaser](https://goreleaser.com) from
+`.goreleaser.yaml`. Pushing a version tag runs `.github/workflows/release.yml`,
+which tests, builds binaries for Linux, macOS and Windows (amd64 and arm64),
+and publishes a GitHub release with a changelog grouped by `feat:` / `fix:`:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+CI builds every target the same way on each push (without publishing), so a
+broken release config shows up early. `make release-snapshot` does the same
+locally if GoReleaser is installed.
+
+The Homebrew cask is published to
+[dyeyyyccc/homebrew-tap](https://github.com/dyeyyyccc/homebrew-tap). That needs
+the tap repo and a `HOMEBREW_TAP_GITHUB_TOKEN` Actions secret: a fine-grained
+personal access token with *Contents: read and write* on the tap repo. Without
+the secret, releases still happen and the tap is skipped.
 
 The landing page is a Next.js app in `site/`, designed on the same canvas
 (page "Landing page"). It is exported as static files, and
