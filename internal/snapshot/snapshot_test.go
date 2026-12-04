@@ -4,7 +4,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dyeyyyccc/tracelet/internal/gitx"
 )
 
 func newRepo(t *testing.T) string {
@@ -149,4 +152,28 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestPinBlobsSurvivesGC(t *testing.T) {
+	repo := newRepo(t)
+	var blobs []string
+	for _, content := range []string{"v1\n", "v2\n", "v1\n"} {
+		sha, err := gitx.Run(repo, nil, strings.NewReader(content), "hash-object", "-w", "--stdin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blobs = append(blobs, strings.TrimSpace(sha))
+	}
+	if err := PinBlobs(repo, "refs/tracelet/1/timeline", append(blobs, ""), "timeline"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "git", "gc", "-q", "--prune=now")
+	for _, b := range blobs {
+		if _, err := gitx.Run(repo, nil, nil, "cat-file", "-e", b); err != nil {
+			t.Errorf("blob %s was pruned", b)
+		}
+	}
+	if err := PinBlobs(repo, "refs/tracelet/2/timeline", nil, "empty"); err != nil {
+		t.Errorf("no blobs should be a no-op, got %v", err)
+	}
 }

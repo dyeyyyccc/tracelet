@@ -9,6 +9,7 @@ package snapshot
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -100,6 +101,33 @@ func Take(root, message string) (string, error) {
 func Pin(root, ref, sha string) error {
 	_, err := git(root, nil, "update-ref", ref, sha)
 	return err
+}
+
+// PinBlobs keeps a set of blobs (e.g. a session's per-step file contents)
+// alive by wrapping them in a tree and commit pinned at ref. Each blob is
+// stored under its own SHA as the file name, so duplicates collapse.
+func PinBlobs(root, ref string, blobs []string, message string) error {
+	seen := map[string]bool{}
+	var tree strings.Builder
+	for _, b := range blobs {
+		if b == "" || seen[b] {
+			continue
+		}
+		seen[b] = true
+		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", b, b)
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	treeSHA, err := gitx.Run(root, nil, strings.NewReader(tree.String()), "mktree")
+	if err != nil {
+		return err
+	}
+	commit, err := gitx.Run(root, identity, nil, "commit-tree", strings.TrimSpace(treeSHA), "-m", message)
+	if err != nil {
+		return err
+	}
+	return Pin(root, ref, strings.TrimSpace(commit))
 }
 
 // Exists reports whether sha is present in the repo's object store.

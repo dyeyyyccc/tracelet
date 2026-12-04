@@ -123,7 +123,33 @@ func runSession(label string, watchFiles bool, argv []string) error {
 	if err := st.Finish(sess, files, events); err != nil {
 		return err
 	}
+	blobs := make([]string, len(events))
+	for i, e := range events {
+		blobs[i] = e.Blob
+	}
+	if err := snapshot.PinBlobs(repo, fmt.Sprintf("refs/tracelet/%d/timeline", sess.ID), blobs,
+		fmt.Sprintf("tracelet: timeline of session %d", sess.ID)); err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: warning: could not pin timeline contents: %v\n", err)
+	}
 
+	if len(events) > 0 {
+		for i := range events {
+			events[i].Seq = i + 1 // as stored by Finish
+		}
+		res, err := detectLoops(sess, events)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tracelet: warning: %v\n", err)
+		}
+		// One line per file: its most severe finding.
+		groups := res.Groups()
+		for i, g := range groups {
+			if i == 3 {
+				fmt.Fprintf(os.Stderr, "tracelet: … and %d more\n", len(groups)-3)
+				break
+			}
+			fmt.Fprintf(os.Stderr, "tracelet: %s possible loop in %s\n", severityMark(g.Severity), g.Findings[0])
+		}
+	}
 	steps := ""
 	if rec != nil {
 		steps = fmt.Sprintf(" · %d %s", len(events), plural(len(events), "step", "steps"))

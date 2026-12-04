@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dyeyyyccc/tracelet/internal/loops"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 )
 
@@ -36,10 +37,13 @@ func newShowCmd() *cobra.Command {
 				return err
 			}
 
+			res, loopErr := detectLoops(s, events)
+
 			printHeader(s)
 			printFiles(files, events)
+			printLoops(res, loopErr)
 			if !noTimeline {
-				printTimeline(s, events)
+				printTimeline(s, events, res)
 			}
 			if s.EndedAt != nil {
 				fmt.Fprintf(os.Stderr, "\nFull diff: tracelet diff %d\n", s.ID)
@@ -90,9 +94,35 @@ func printFiles(files []store.File, events []store.Event) {
 	}
 }
 
-func printTimeline(s *store.Session, events []store.Event) {
+func printLoops(res loops.Result, err error) {
+	if err != nil {
+		fmt.Printf("\n%s\n", dim(err.Error()))
+		return
+	}
+	if len(res.Findings) > 0 {
+		fmt.Printf("\n%s\n", bold("Possible loops"))
+		for _, g := range res.Groups() {
+			fmt.Printf("  %s %s\n", severityMark(g.Severity), g.Subject)
+			for _, f := range g.Findings {
+				fmt.Printf("      %s\n", f.Message)
+			}
+		}
+	}
+	if res.Incomplete {
+		fmt.Println(dim("  (some checks skipped: earlier file contents are no longer in the repo)"))
+	}
+}
+
+func printTimeline(s *store.Session, events []store.Event, res loops.Result) {
 	if len(events) == 0 {
 		return
+	}
+	// Mark each step that is part of a finding, using the most severe one.
+	marks := map[int]loops.Severity{}
+	for _, f := range res.Findings {
+		for _, seq := range f.Steps {
+			marks[seq] = max(marks[seq], f.Severity)
+		}
 	}
 	width := 0
 	for _, e := range events {
@@ -100,8 +130,12 @@ func printTimeline(s *store.Session, events []store.Event) {
 	}
 	fmt.Printf("\n%s\n", bold("Timeline"))
 	for _, e := range events {
-		fmt.Printf("  %s  %s  %-*s  %s\n",
-			dim(fmt.Sprintf("%7s", offset(e.At.Sub(s.StartedAt), s.Duration()))),
+		mark := " "
+		if sev, ok := marks[e.Seq]; ok {
+			mark = severityMark(sev)
+		}
+		fmt.Printf("%s %s  %s  %-*s  %s\n", mark,
+			dim(fmt.Sprintf("%8s", offset(e.At.Sub(s.StartedAt), s.Duration()))),
 			kindLabel(e.Kind), width, e.Path, lineStat(e.Insertions, e.Deletions))
 	}
 }
