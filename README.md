@@ -222,7 +222,13 @@ prints the same thing without the TUI.
 - **Sessions:** every session in the repo with its possible loops and broken
   rules, newest first, plus the last 7 days' runs, lines changed and spend.
   It refreshes every 2 seconds, so a session you start in another terminal
-  appears while you watch. `a` (or "all repos") lists every repo.
+  appears while you watch, marked `recording`. `a` (or "all repos") lists
+  every repo.
+- **Live sessions:** open one that is still recording and it updates every
+  second: steps, diffs, changes so far, and loop and rule findings appear as
+  the agent works, and the selection follows the newest step unless you move
+  it. It switches to the final report when the agent exits. A session whose
+  recorder was killed shows as `unfinished`.
 - **Session:** the timeline with each step's diff beside it; files with their
   net change; loop and rule findings that link to the steps involved; and the
   full diff (`d`). `v` shows reads, searches and other tool calls.
@@ -235,7 +241,6 @@ browser, and `--all` starts on every repo, which also works outside a git repo.
 
 It listens on 127.0.0.1 only, refuses requests addressed to any other host
 name, and loads nothing from the network: fonts and code are in the binary.
-A running session shows up straight away; its timeline appears when it ends.
 
 ## Install
 
@@ -332,7 +337,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Interactive TUI (Bubble Tea)
 - [x] Repo rules (`.tracelet.yml`)
 - [x] Live alerts while the agent runs, to you and to the agent (Claude Code hook)
-- [x] Follow a running session live in the TUI
+- [x] Follow a running session live in the TUI and the web UI
 - [x] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 

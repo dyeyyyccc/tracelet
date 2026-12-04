@@ -9,12 +9,15 @@ export interface Session {
   started_at: string;
   ended_at: string | null;
   exit_code: number | null;
+  /** Still being recorded. Unfinished and not running means it was cut short (e.g. killed). */
+  running: boolean;
+  /** So far, while running; 0 for a session that never finished. */
   duration_ms: number;
   files_changed: number;
   insertions: number;
   deletions: number;
   cost_usd: number | null;
-  /** Possible loops; null when not checked (running, or the check failed). */
+  /** Possible loops so far; null when the check failed. */
   loops: number | null;
   /** Broken repo rules; null when not checked. */
   rules: number | null;

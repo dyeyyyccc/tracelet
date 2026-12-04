@@ -83,18 +83,33 @@ export function sessionsView(p: SessionsProps): HTMLElement {
   );
 }
 
-export function status(s: Session): 'pass' | 'fail' | 'running' {
-  if (s.ended_at === null) return 'running';
+export type Status = 'pass' | 'fail' | 'running' | 'unfinished';
+
+export function status(s: Session): Status {
+  if (s.running) return 'running';
+  if (s.ended_at === null || s.exit_code === null) return 'unfinished';
   return s.exit_code === 0 ? 'pass' : 'fail';
 }
 
 export function exitText(s: Session): string {
-  if (s.ended_at === null) return 'running';
-  return s.exit_code === null ? 'killed' : `exit ${s.exit_code}`;
+  switch (status(s)) {
+    case 'running':
+      return 'recording';
+    case 'unfinished':
+      return 'unfinished';
+  }
+  return `exit ${s.exit_code}`;
+}
+
+/** Duration so far for a running session; "—" for one that never finished. */
+export function sessionDuration(s: Session): string {
+  return s.ended_at === null && !s.running ? '—' : duration(s.duration_ms);
 }
 
 function sessionRow(s: Session, all: boolean, selected: boolean, onFocus: () => void): HTMLElement {
-  const running = s.ended_at === null;
+  // An unfinished session's changes so far come from its timeline; with no
+  // timeline there is nothing to count.
+  const noChanges = s.ended_at === null && s.files_changed === 0;
   const cmd = s.command.join(' ');
   return h(
     'a',
@@ -118,7 +133,7 @@ function sessionRow(s: Session, all: boolean, selected: boolean, onFocus: () => 
     h(
       'span',
       { class: 'files' },
-      running
+      noChanges
         ? '—'
         : [
             `${s.files_changed} ${plural(s.files_changed, 'file', 'files')} `,
@@ -128,7 +143,7 @@ function sessionRow(s: Session, all: boolean, selected: boolean, onFocus: () => 
           ],
     ),
     h('span', { class: 'cost' }, s.cost_usd === null ? '—' : cost(s.cost_usd)),
-    h('span', { class: 'dur' }, running ? '—' : duration(s.duration_ms)),
+    h('span', { class: 'dur' }, sessionDuration(s)),
     h('span', { class: 'when', title: new Date(s.started_at).toLocaleString() }, when(s.started_at)),
     h('span', { class: 'exit' }, h('i'), exitText(s)),
   );

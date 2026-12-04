@@ -7,11 +7,12 @@ import { api, type Info, type SessionList } from './api.ts';
 import { h, mount } from './dom.ts';
 import { plural } from './format.ts';
 import { topBar } from './ui.ts';
-import { SessionView, type Tab } from './views/session.ts';
+import { SessionView, tickElapsed, type Tab } from './views/session.ts';
 import { sessionsView } from './views/sessions.ts';
 
-/** How often the list (and a running session) refresh, as in the TUI. */
-const pollMs = 2000;
+/** How often the list refreshes, and a session while it is recording. */
+const listPollMs = 2000;
+const livePollMs = 1000;
 
 type Route = { name: 'list'; all: boolean } | { name: 'session'; id: number; tab: Tab };
 
@@ -91,7 +92,7 @@ async function refresh(): Promise<void> {
   // Poll the list, and a session while it is still recording.
   if (r.name === 'list' || session?.running) {
     // A hidden tab stops polling; visibilitychange starts it again.
-    timer = window.setTimeout(() => !document.hidden && void refresh(), pollMs);
+    timer = window.setTimeout(() => !document.hidden && void refresh(), r.name === 'list' ? listPollMs : livePollMs);
   }
 }
 
@@ -191,6 +192,7 @@ async function start(): Promise<void> {
   mount(app, topBar(info.repo, live, toggleTheme), content);
   addEventListener('hashchange', () => void onRoute());
   addEventListener('keydown', onKey);
+  setInterval(() => tickElapsed(content), 1000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refresh();
   });

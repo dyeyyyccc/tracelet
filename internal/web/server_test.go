@@ -18,7 +18,7 @@ import (
 
 // fixture records one finished session in a temp repo: a.go edited three
 // times in a row on the same line (a rewrite loop) and b.go created, plus
-// a running session.
+// a running session that has created c.go so far.
 func fixture(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	repo := t.TempDir()
@@ -95,6 +95,12 @@ func fixture(t *testing.T) (*store.Store, string) {
 	if err := st.Start(running); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.Heartbeat(running.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddEvent(running.ID, 1, store.Event{At: time.Now(), Path: "c.go", Kind: "created", Insertions: 2, Blob: blob("c\nc\n")}); err != nil {
+		t.Fatal(err)
+	}
 	return st, repo
 }
 
@@ -123,8 +129,12 @@ func TestList(t *testing.T) {
 		t.Fatalf("got repo %q, %d sessions", l.Repo, len(l.Sessions))
 	}
 	running, done := l.Sessions[0], l.Sessions[1]
-	if running.EndedAt != nil || running.Loops != nil {
-		t.Errorf("running session: ended %v, loops %v; want unfinished and unchecked", running.EndedAt, running.Loops)
+	if running.EndedAt != nil || !running.Running || running.Loops == nil || *running.Loops != 0 ||
+		running.FilesChanged != 1 || running.Insertions != 2 {
+		t.Errorf("running session: %+v; want running, checked, with its changes so far", running)
+	}
+	if done.Running {
+		t.Errorf("finished session reported as running")
 	}
 	if done.Label != "fix two" || done.Loops == nil || *done.Loops == 0 || done.Rules == nil || *done.Rules != 0 {
 		t.Errorf("finished session: %+v; want a loop and no rules", done)
@@ -177,6 +187,37 @@ func TestDetail(t *testing.T) {
 	get[map[string]string](t, h, "/api/sessions/99", 404)
 	get[map[string]string](t, h, "/api/sessions/x", 400)
 	get[map[string]string](t, h, "/api/nope", 404)
+}
+
+func TestRunningSessionDetail(t *testing.T) {
+	st, repo := fixture(t)
+	h := New(st, repo, "test").Handler()
+	d := get[detailJSON](t, h, "/api/sessions/2", 200)
+	if !d.Session.Running || len(d.Timeline) != 1 || len(d.Files) != 1 || d.Files[0].Path != "c.go" {
+		t.Fatalf("running session detail: %+v", d)
+	}
+
+	// More steps show up on the next request.
+	if err := st.AddEvent(2, 2, store.Event{At: time.Now(), Path: "a.go", Kind: "deleted", Deletions: 2}); err != nil {
+		t.Fatal(err)
+	}
+	d = get[detailJSON](t, h, "/api/sessions/2", 200)
+	if len(d.Timeline) != 2 || len(d.Files) != 2 {
+		t.Fatalf("after a new step: %d rows, %d files", len(d.Timeline), len(d.Files))
+	}
+}
+
+func TestUnfinishedSession(t *testing.T) {
+	st, repo := fixture(t)
+	// Started but never heard from again, as when the recorder is killed.
+	s := &store.Session{Repo: repo, Cwd: repo, Command: []string{"agent"}, StartedAt: time.Now()}
+	if err := st.Start(s); err != nil {
+		t.Fatal(err)
+	}
+	l := get[listJSON](t, New(st, repo, "test").Handler(), "/api/sessions", 200)
+	if got := l.Sessions[0]; got.ID != s.ID || got.Running || got.EndedAt != nil || got.DurationMs != 0 {
+		t.Fatalf("unfinished session: %+v", got)
+	}
 }
 
 func TestDiff(t *testing.T) {

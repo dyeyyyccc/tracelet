@@ -115,16 +115,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 }
 
 // flagsFor counts the possible loops and broken rules of each session.
-// Finished sessions are checked once and remembered; running ones have no
-// counts yet.
+// Finished sessions are checked once and remembered; unfinished ones are
+// checked on every call, which also fills in their changes so far.
 func (s *Server) flagsFor(sessions []*store.Session) []flags {
 	out := make([]flags, len(sessions))
 	var todo []int
 	s.mu.Lock()
 	for i, sess := range sessions {
-		if sess.EndedAt == nil {
-			continue
-		}
 		if f, ok := s.flags[sess.ID]; ok {
 			out[i] = f
 		} else {

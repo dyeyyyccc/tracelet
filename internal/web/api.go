@@ -12,18 +12,21 @@ import (
 // together.
 
 type sessionJSON struct {
-	ID           int64      `json:"id"`
-	Repo         string     `json:"repo"`
-	Label        string     `json:"label"`
-	Command      []string   `json:"command"`
-	StartedAt    time.Time  `json:"started_at"`
-	EndedAt      *time.Time `json:"ended_at"`
-	ExitCode     *int       `json:"exit_code"`
-	DurationMs   int64      `json:"duration_ms"`
-	FilesChanged int        `json:"files_changed"`
-	Insertions   int        `json:"insertions"`
-	Deletions    int        `json:"deletions"`
-	CostUSD      *float64   `json:"cost_usd"`
+	ID        int64      `json:"id"`
+	Repo      string     `json:"repo"`
+	Label     string     `json:"label"`
+	Command   []string   `json:"command"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at"`
+	ExitCode  *int       `json:"exit_code"`
+	// Running is true while `tracelet run` is still recording the session.
+	// An unfinished session that isn't running was cut short (e.g. killed).
+	Running      bool     `json:"running"`
+	DurationMs   int64    `json:"duration_ms"` // so far, while running
+	FilesChanged int      `json:"files_changed"`
+	Insertions   int      `json:"insertions"`
+	Deletions    int      `json:"deletions"`
+	CostUSD      *float64 `json:"cost_usd"`
 	// Loops and Rules count findings; nil when they could not be checked.
 	Loops *int `json:"loops"`
 	Rules *int `json:"rules"`
@@ -37,7 +40,7 @@ func toSession(s *store.Session) sessionJSON {
 	return sessionJSON{
 		ID: s.ID, Repo: s.Repo, Label: s.Label, Command: cmd,
 		StartedAt: s.StartedAt, EndedAt: s.EndedAt, ExitCode: s.ExitCode,
-		DurationMs:   s.Duration().Milliseconds(),
+		Running: s.Running(), DurationMs: s.Duration().Milliseconds(),
 		FilesChanged: s.FilesChanged, Insertions: s.Insertions, Deletions: s.Deletions,
 		CostUSD: s.CostUSD,
 	}

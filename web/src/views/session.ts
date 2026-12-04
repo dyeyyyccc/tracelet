@@ -18,7 +18,7 @@ import {
   type Mark,
   type TimelineRowProps,
 } from '../ui.ts';
-import { exitText, status } from './sessions.ts';
+import { exitText, sessionDuration, status } from './sessions.ts';
 
 export type Tab = 'timeline' | 'files' | 'loops' | 'rules' | 'diff';
 const tabs: Tab[] = ['timeline', 'files', 'loops', 'rules'];
@@ -44,18 +44,28 @@ export class SessionView {
   /** Loads (or reloads) the session; re-renders only when something changed. */
   async load(): Promise<void> {
     const d = await api.session(this.id, this.verbose);
-    const json = JSON.stringify(d);
+    // A running session's duration changes on every load; that alone
+    // isn't worth a re-render.
+    const json = JSON.stringify({ ...d, session: { ...d.session, duration_ms: 0 } });
     if (json === this.detailJSON) return;
-    const first = this.detail === null;
+    const prev = this.detail;
     this.detail = d;
     this.detailJSON = json;
-    if (d.session.ended_at === null) this.diffs.clear(); // still changing
-    if (first) this.sel = this.firstInterestingRow();
+    if (prev?.session.ended_at === null) {
+      // Net changes move while recording; a step's own diff never does.
+      for (const k of [...this.diffs.keys()]) if (!k.startsWith('step:')) this.diffs.delete(k);
+    }
+    if (!prev) {
+      this.sel = d.session.running ? Math.max(0, d.timeline.length - 1) : this.firstInterestingRow();
+    } else if (this.tab === 'timeline' && prev.session.running && this.sel >= prev.timeline.length - 1) {
+      // On the newest step (or none yet): follow new ones as they arrive.
+      this.sel = Math.max(0, d.timeline.length - 1);
+    }
     this.render();
   }
 
   get running(): boolean {
-    return this.detail?.session.ended_at === null;
+    return this.detail?.session.running ?? false;
   }
 
   setTab(t: Tab): void {
@@ -198,16 +208,16 @@ export class SessionView {
     if (s.repo !== this.homeRepo) metas.push(meta('Repo', basename(s.repo)));
     metas.push(meta('Command', s.command.join(' ') || '—'));
     if (d.agents.length) metas.push(meta('Agent', [d.agents.join(', '), ...(d.models.length ? [d.models.join(', ')] : [])].join(' · ')));
-    metas.push(meta('Duration', st === 'running' ? 'running' : duration(s.duration_ms)));
+    metas.push(meta('Duration', st === 'running' ? h('span', { class: 'elapsed', 'data-since': s.started_at }, sessionDuration(s)) : sessionDuration(s)));
     metas.push(
       meta(
         'Changes',
-        st === 'running'
+        s.ended_at === null && s.files_changed === 0
           ? '—'
-          : h('span', null, `${s.files_changed} ${plural(s.files_changed, 'file', 'files')} · `, delta(s.insertions, s.deletions)),
+          : h('span', null, `${s.files_changed} ${plural(s.files_changed, 'file', 'files')}${s.ended_at === null ? ' so far' : ''} · `, delta(s.insertions, s.deletions)),
       ),
     );
-    if (d.usage) {
+    if (d.usage && (d.usage.input || d.usage.output || d.usage.cache_read || d.usage.cache_write)) {
       const u = d.usage;
       metas.push(meta('Tokens', `${tokens(u.output)} out · ${tokens(u.input)} in · ${tokens(u.cache_read)} cache`));
     }
@@ -223,7 +233,7 @@ export class SessionView {
         { class: 'title' },
         h('span', { class: 'num' }, `#${s.id}`),
         h('h1', null, title),
-        badge(st === 'pass' ? `✓ ${exitText(s)}` : st === 'fail' ? `✗ ${exitText(s)}` : '● running', st === 'pass' ? 'add' : st === 'fail' ? 'del' : 'accent'),
+        statusBadge(s),
       ),
       h('div', { class: 'metas' }, metas),
       this.summary(d, loopCount),
@@ -284,14 +294,18 @@ export class SessionView {
     return h(
       'div',
       { class: 'empty pad' },
-      d.session.ended_at === null
-        ? 'Recording… the timeline is saved when the session ends, and shows up here then.'
-        : 'No timeline: this session was recorded with --no-watch, or nothing changed.',
+      d.session.running
+        ? 'Recording… steps show up here as the agent works.'
+        : d.session.ended_at === null
+          ? 'This session never finished: its recorder stopped (e.g. was killed) before anything was recorded.'
+          : 'No timeline: this session was recorded with --no-watch, or nothing changed.',
     );
   }
 
   private timelineRows(d: Detail): HTMLElement[] {
-    const total = d.session.ended_at === null ? Date.now() - Date.parse(d.session.started_at) : d.session.duration_ms;
+    const total = d.session.running
+      ? Date.now() - Date.parse(d.session.started_at)
+      : d.session.duration_ms || (d.timeline.at(-1)?.offset_ms ?? 0);
     return d.timeline.map((r, i) => timelineRow(rowProps(r, total, i === this.sel), () => this.select(i)));
   }
 
@@ -466,6 +480,26 @@ export class SessionView {
       h('span', null, `tracelet view · ${location.host}`),
     );
   }
+}
+
+function statusBadge(s: Detail['session']): HTMLElement {
+  switch (status(s)) {
+    case 'pass':
+      return badge(`✓ ${exitText(s)}`, 'add');
+    case 'fail':
+      return badge(`✗ ${exitText(s)}`, 'del');
+    case 'running':
+      return badge('● recording', 'accent', 'tracelet run is still recording this session');
+    default:
+      return badge('◌ unfinished', 'loop', 'The recorder stopped before the session ended, e.g. it was killed');
+  }
+}
+
+/** Keeps a running session's duration ticking between loads. */
+export function tickElapsed(root: ParentNode): void {
+  root.querySelectorAll<HTMLElement>('.elapsed[data-since]').forEach((el) => {
+    el.textContent = duration(Date.now() - Date.parse(el.dataset.since!));
+  });
 }
 
 function rowProps(r: Row, totalMs: number, selected: boolean): TimelineRowProps {
