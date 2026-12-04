@@ -28,14 +28,14 @@ const plex = localFont({
 
 const title = 'tracelet: see what your coding agent actually did';
 const description =
-  "tracelet wraps a coding agent session, records every file it touched step by step, and flags the moments it went in circles or broke your repo's rules. One Go binary, nothing leaves your machine.";
+  "tracelet wraps a coding agent session, records every file it touched step by step, and flags the moments it went in circles or broke your repo's rules. Open source (MIT), one Go binary, nothing leaves your machine.";
 
 export const metadata: Metadata = {
   title,
   description,
   openGraph: {
     title,
-    description: 'A step-by-step timeline of every file your coding agent touched, with loop detection and repo rules. Local only.',
+    description: 'A step-by-step timeline of every file your coding agent touched, with loop detection and repo rules. Open source and local only.',
     type: 'website',
   },
 };

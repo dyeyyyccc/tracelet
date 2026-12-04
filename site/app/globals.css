@@ -88,6 +88,8 @@ img { max-width: 100%; height: auto; }
 .lead b { color: var(--color-ink); font-weight: 500; }
 .lead.sm { font-size: var(--text-lg); margin-top: 20px; }
 .note { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
+.note a { text-decoration-color: var(--color-rule); text-underline-offset: 3px; }
+.note a:hover { color: var(--color-ink); text-decoration-color: currentColor; }
 code.i {
   font-family: var(--font-mono);
   font-size: .88em;
@@ -272,7 +274,7 @@ code.i {
   font-size: var(--text-xs);
   color: var(--night-muted);
 }
-.foot .base a { text-decoration: none; }
+.foot .base a { text-decoration-color: var(--night-rule); text-underline-offset: 3px; }
 .foot .base a:hover { color: var(--night-ink); }
 
 /* ---------- narrow screens ---------- */

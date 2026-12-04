@@ -9,7 +9,7 @@ import { SiteNav } from '@/components/site-nav';
 import loopsDark from '@/images/loops-dark.png';
 import timelineDark from '@/images/timeline-dark.png';
 import timelineLight from '@/images/timeline-light.png';
-import { installCommand, repoUrl } from '@/lib/links';
+import { installCommand, licenseUrl, repoUrl } from '@/lib/links';
 
 export default function Home() {
   return (
@@ -44,7 +44,9 @@ function Hero() {
           <Command command={installCommand} />
           <Button href={repoUrl}>View on GitHub</Button>
         </div>
-        <p className="note">One Go binary · no account, server or cloud · needs git</p>
+        <p className="note">
+          <a href={licenseUrl}>Open source, MIT</a> · one Go binary · no account, server or cloud · needs git
+        </p>
       </section>
 
       <figure className="wrap figure">
@@ -243,7 +245,9 @@ function Footer() {
         </div>
         <div className="base">
           <span>tracelet · see what your coding agent actually did</span>
-          <a href={repoUrl}>github.com/dyeyyyccc/tracelet</a>
+          <span>
+            Open source under the <a href={licenseUrl}>MIT license</a> · <a href={repoUrl}>github.com/dyeyyyccc/tracelet</a>
+          </span>
         </div>
       </div>
     </footer>
