@@ -74,7 +74,8 @@ function HowItWorks() {
             Before the agent starts, tracelet snapshots your working tree. While it runs, every file write becomes a step with its own diff.
           </Step>
           <Step num="02" title="Watch it live" command="tracelet view">
-            A local web UI lists sessions the moment they start. Open one for its timeline, the diff of every step, and what it cost.
+            Open a session while the agent works: each new step, its diff and any loop or rule mark appear within a second. Finished
+            sessions keep their timeline and cost.
           </Step>
           <Step num="03" title="Catch the circles" command="tracelet show">
             When the agent exits, tracelet prints its possible loops and broken rules. Your index, branches and stash are never touched.
