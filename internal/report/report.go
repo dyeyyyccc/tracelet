@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +50,18 @@ func Load(st *store.Store, s *store.Session) (*Report, error) {
 	if r.Transcripts, err = st.Transcripts(s.ID); err != nil {
 		return nil, err
 	}
+	if s.EndedAt == nil && len(r.Files) == 0 && len(r.Events) > 0 {
+		// Still running (or never finished): its net changes aren't saved
+		// yet, so work them out from the timeline.
+		if files, err := runningFiles(s, r.Events); err == nil {
+			r.Files = files
+			s.FilesChanged, s.Insertions, s.Deletions = len(files), 0, 0
+			for _, f := range files {
+				s.Insertions += max(f.Insertions, 0)
+				s.Deletions += max(f.Deletions, 0)
+			}
+		}
+	}
 	r.Loops, r.LoopErr = DetectLoops(s, r.Events, r.Actions)
 	r.Rules, r.RulesFrom, r.RulesErr = CheckRules(s, r.Files, r.Events, r.Actions, len(r.Transcripts) > 0)
 	return r, nil
@@ -77,7 +90,19 @@ func CheckRules(s *store.Session, files []store.File, events []store.Event, acti
 		in.Changes = append(in.Changes, rules.Change{Path: f.Path, Status: f.Status})
 	}
 	for _, e := range events {
-		in.Steps = append(in.Steps, rules.Step{Seq: e.Seq, At: e.At, Path: e.Path})
+		in.Steps = append(in.Steps, rules.Step{Seq: e.Seq, At: e.At, Path: e.Path, Kind: e.Kind, Blob: e.Blob})
+	}
+	if s.EndedAt == nil {
+		// No after snapshot yet: a file's latest content is its last step.
+		in.Running = true
+		last := rules.LastBlobs(in.Steps)
+		in.After = func(path string) (string, bool) {
+			if last[path] == "" {
+				return "", false
+			}
+			out, err := gitx.Run(s.Repo, nil, nil, "cat-file", "-p", last[path])
+			return out, err == nil
+		}
 	}
 	for _, a := range actions {
 		if a.Kind == transcript.Command {
@@ -113,6 +138,50 @@ func DetectLoops(s *store.Session, events []store.Event, actions []store.Action)
 		src = g
 	}
 	return loops.Detect(steps, cmds, src, loops.Config{}), nil
+}
+
+// runningFiles works out a running session's net changes from its timeline,
+// as Finish will save them: status and line counts against the start.
+func runningFiles(s *store.Session, events []store.Event) ([]store.File, error) {
+	src, err := loops.NewGitSource(s.Repo, s.BeforeSHA)
+	if err != nil {
+		return nil, err
+	}
+	steps := make([]rules.Step, len(events))
+	for i, e := range events {
+		steps[i] = rules.Step{Seq: e.Seq, At: e.At, Path: e.Path, Kind: e.Kind, Blob: e.Blob}
+	}
+	last := rules.LastBlobs(steps)
+	empty, err := gitx.Run(s.Repo, nil, strings.NewReader(""), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	empty = strings.TrimSpace(empty)
+	or := func(sha string) string {
+		if sha == "" {
+			return empty
+		}
+		return sha
+	}
+	var files []store.File
+	for _, c := range rules.NetChanges(steps, src.Baseline) {
+		f := store.File{Path: c.Path, Status: c.Status}
+		out, err := gitx.Run(s.Repo, nil, nil, "diff", "--numstat", or(src.Baseline(c.Path)), or(last[c.Path]))
+		if err != nil {
+			return nil, err
+		}
+		if fields := strings.Fields(out); len(fields) >= 2 {
+			if fields[0] == "-" {
+				f.Insertions, f.Deletions = -1, -1
+			} else {
+				f.Insertions, _ = strconv.Atoi(fields[0])
+				f.Deletions, _ = strconv.Atoi(fields[1])
+			}
+		}
+		files = append(files, f)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
 }
 
 // noContents is the Source for sessions without a file timeline.

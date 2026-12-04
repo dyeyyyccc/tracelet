@@ -285,3 +285,81 @@ func TestRulesTab(t *testing.T) {
 		t.Fatalf("expected the a.go step selected and marked !, got %q", sel)
 	}
 }
+
+func TestFollowRunningSession(t *testing.T) {
+	st, repo := fixture(t)
+	before, err := snapshot.Take(repo, "before")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := func(content string) string {
+		sha, err := gitx.Run(repo, nil, strings.NewReader(content), "hash-object", "-w", "--stdin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(sha)
+	}
+	s := &store.Session{Repo: repo, Cwd: repo, Command: []string{"agent", "live"}, StartedAt: time.Now().Add(-5 * time.Second), BeforeSHA: before}
+	if err := st.Start(s); err != nil {
+		t.Fatal(err)
+	}
+	st.Heartbeat(s.ID)
+
+	d := newDriver(t, st, repo, 0)
+	d.expect("agent live", "● recording")
+	d.key("enter")
+	d.expect("Session #3", "Recording. Steps appear here as the agent works.")
+
+	step := func(seq int, path, content string) {
+		t.Helper()
+		kind := "modified"
+		if path != "a.go" {
+			kind = "created"
+		}
+		if err := st.AddEvent(s.ID, seq, store.Event{At: time.Now(), Path: path, Kind: kind, Insertions: 1, Blob: blob(content)}); err != nil {
+			t.Fatal(err)
+		}
+		st.Heartbeat(s.ID)
+		d.send(tickMsg(time.Now()))
+	}
+
+	step(1, "a.go", "one\nTWO\n")
+	d.expect("Timeline (1)", "Files (1)")
+	step(2, "c.go", "see\n")
+	d.expect("Timeline (2)", "Files (2)")
+	if !strings.Contains(d.selected(), "c.go") {
+		t.Fatalf("the cursor should follow the newest step, got %q", d.selected())
+	}
+
+	// Once the user moves off the newest step, new steps don't move the cursor.
+	d.key("k")
+	step(3, "d.go", "dee\n")
+	d.expect("Timeline (3)")
+	if !strings.Contains(d.selected(), "a.go") {
+		t.Fatalf("the cursor should stay put, got %q", d.selected())
+	}
+
+	// Finishing ends the live view.
+	end, zero := time.Now(), 0
+	s.EndedAt, s.ExitCode, s.AfterSHA = &end, &zero, before
+	events, _ := st.Events(s.ID)
+	if err := st.Finish(s, []store.File{{Path: "a.go", Status: "M", Insertions: 1, Deletions: 1}}, events); err != nil {
+		t.Fatal(err)
+	}
+	d.send(tickMsg(time.Now()))
+	d.expect("Timeline (3)", "Files (1)")
+	d.key("esc")
+	if strings.Contains(d.screen(), "● recording") {
+		t.Fatalf("finished session still shown as recording:\n%s", d.screen())
+	}
+}
+
+func TestOpeningAnotherSessionResetsCursors(t *testing.T) {
+	st, repo := fixture(t)
+	d := newDriver(t, st, repo, 0)
+	d.key("enter", "j", "j", "tab") // #2: third step, then the Files tab
+	d.expect("Files (1)")
+	d.key("esc", "down", "enter") // open #1, which has nothing
+	d.expect("Session #1", "Timeline (0)")
+	d.key("j", "enter", "tab", "enter") // must not panic on stale cursors
+}

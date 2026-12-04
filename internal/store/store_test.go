@@ -169,3 +169,58 @@ func TestTranscriptsAndActions(t *testing.T) {
 		t.Errorf("after replace: %d actions, %d transcripts", len(gotActions), len(gotTs))
 	}
 }
+
+func TestLiveSession(t *testing.T) {
+	st := openTemp(t)
+	sess := &Session{Repo: "/r", Cwd: "/r", Command: []string{"agent"}, StartedAt: time.Now().Add(-time.Minute)}
+	if err := st.Start(sess); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.Get(sess.ID)
+	if got.Running() || got.Duration() != 0 {
+		t.Fatalf("no heartbeat yet: running=%v duration=%v", got.Running(), got.Duration())
+	}
+
+	if err := st.Heartbeat(sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Heartbeat(sess.ID); err != nil { // upserts
+		t.Fatal(err)
+	}
+	got, _ = st.Get(sess.ID)
+	if !got.Running() || got.Duration() < time.Minute {
+		t.Fatalf("after a heartbeat: running=%v duration=%v", got.Running(), got.Duration())
+	}
+
+	// Steps show up as they're recorded; saving one again replaces it.
+	at := time.Now().Truncate(time.Millisecond)
+	st.AddEvent(sess.ID, 1, Event{At: at, Path: "a.go", Kind: "modified", Blob: "x"})
+	st.AddEvent(sess.ID, 2, Event{At: at, Path: "b.go", Kind: "created", Blob: "y"})
+	st.AddEvent(sess.ID, 1, Event{At: at, Path: "a.go", Kind: "modified", Blob: "x2"})
+	events, err := st.Events(sess.ID)
+	if err != nil || len(events) != 2 || events[0].Blob != "x2" || events[1].Path != "b.go" {
+		t.Fatalf("live events: %+v %v", events, err)
+	}
+
+	// A recorder that went quiet is presumed gone.
+	old := time.Now().Add(-time.Minute).UnixMilli()
+	if _, err := st.db.Exec(`UPDATE live SET seen_at = ? WHERE session_id = ?`, old, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = st.Get(sess.ID); got.Running() {
+		t.Fatal("stale heartbeat should not count as running")
+	}
+
+	// Finishing replaces the live steps and clears the heartbeat.
+	st.Heartbeat(sess.ID)
+	end, code := time.Now(), 0
+	sess.EndedAt, sess.ExitCode = &end, &code
+	if err := st.Finish(sess, nil, []Event{{At: at, Path: "a.go", Kind: "modified", Blob: "final"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.Get(sess.ID)
+	events, _ = st.Events(sess.ID)
+	if got.Running() || got.SeenAt != nil || len(events) != 1 || events[0].Blob != "final" {
+		t.Fatalf("after finish: running=%v seen=%v events=%+v", got.Running(), got.SeenAt, events)
+	}
+}

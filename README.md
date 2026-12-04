@@ -190,8 +190,13 @@ the file and lists what it checks.
 ```
 
 - **Sessions list:** every session in the repo, newest first (`a` toggles all
-  repos). It refreshes every 2 seconds, so a session recorded in another
-  terminal shows up while you watch.
+  repos). It refreshes every second, so a session recorded in another
+  terminal shows up while you watch, marked `● recording`.
+- **Live sessions:** open a session that is still recording and it updates as
+  the agent works: new file changes, commands and loop or rule marks appear
+  within a second or two, and the cursor follows the newest step unless you
+  move it. When the agent exits, the view switches to the final report. A
+  session whose recorder was killed shows as `unfinished`.
 - **Timeline:** press `enter` on a file step to see just that step's diff, or
   on a prompt or command to see it in full with its exit code and duration.
   `v` also shows reads, searches and other tool calls.
@@ -265,8 +270,8 @@ tracelet exits with the wrapped command's exit code, so it's safe in scripts.
 
 ### Limits of the timeline
 
-- It shows *file* changes, not the agent's reasoning or the commands it ran.
-  Transcript parsing (prompts, tool calls, tokens) is on the roadmap.
+- It shows *file* changes. Prompts, commands and tokens come from the agent's
+  transcript when tracelet can read it (see above), not from the watcher.
 - On Linux each watched directory uses one inotify watch. Very large repos may
   need a higher `fs.inotify.max_user_watches`. On macOS the watcher holds a
   file descriptor per watched file. If the watcher can't start, tracelet warns
@@ -325,6 +330,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Interactive TUI (Bubble Tea)
 - [x] Repo rules (`.tracelet.yml`)
 - [x] Live alerts while the agent runs, to you and to the agent (Claude Code hook)
+- [x] Follow a running session live in the TUI
 - [x] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 

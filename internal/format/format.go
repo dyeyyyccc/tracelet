@@ -79,17 +79,20 @@ func Tokens(n int64) string {
 
 // Changes summarizes a session's net change: "3 files +10 -2".
 func Changes(s *store.Session) string {
-	if s.EndedAt == nil {
+	if s.EndedAt == nil && s.FilesChanged == 0 {
 		return "-"
 	}
 	return fmt.Sprintf("%d %s +%d -%d", s.FilesChanged, Plural(s.FilesChanged, "file", "files"), s.Insertions, s.Deletions)
 }
 
-// Exit describes how a session ended: "✓ 0", "✗ 3", "running?".
+// Exit describes how a session ended: "✓ 0", "✗ 3", "● recording", or
+// "unfinished" when the recorder stopped without finishing (e.g. killed).
 func Exit(s *store.Session) string {
 	switch {
+	case s.Running():
+		return "● recording"
 	case s.ExitCode == nil:
-		return "running?"
+		return "unfinished"
 	case *s.ExitCode == 0:
 		return "✓ 0"
 	default:

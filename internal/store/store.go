@@ -37,14 +37,37 @@ type Session struct {
 	// CostUSD is the total cost reported by the session's transcripts, or
 	// nil if none reported one.
 	CostUSD *float64
+
+	// SeenAt is the recorder's latest heartbeat, nil if it never sent one.
+	SeenAt *time.Time
 }
 
-// Duration is how long the session ran, or 0 if it never finished.
+// heartbeatEvery is how often a recording session reports that it is
+// alive; staleAfter is when a silent one is presumed gone (e.g. killed).
+const (
+	heartbeatEvery = 2 * time.Second
+	staleAfter     = 10 * time.Second
+)
+
+// HeartbeatEvery is how often `tracelet run` should call Heartbeat.
+const HeartbeatEvery = heartbeatEvery
+
+// Running reports whether the session is still being recorded: not
+// finished, and its recorder was heard from recently.
+func (s *Session) Running() bool {
+	return s.EndedAt == nil && s.SeenAt != nil && time.Since(*s.SeenAt) < staleAfter
+}
+
+// Duration is how long the session ran: so far, if it is still running,
+// or 0 if it never finished.
 func (s *Session) Duration() time.Duration {
-	if s.EndedAt == nil {
-		return 0
+	switch {
+	case s.EndedAt != nil:
+		return s.EndedAt.Sub(s.StartedAt)
+	case s.Running():
+		return time.Since(s.StartedAt)
 	}
-	return s.EndedAt.Sub(s.StartedAt)
+	return 0
 }
 
 // File is one file changed during a session.
@@ -120,6 +143,13 @@ CREATE TABLE IF NOT EXISTS files (
 	insertions INTEGER NOT NULL,
 	deletions  INTEGER NOT NULL,
 	PRIMARY KEY (session_id, path)
+);
+
+-- Heartbeats from sessions being recorded, so viewers can tell a running
+-- session from one whose recorder died.
+CREATE TABLE IF NOT EXISTS live (
+	session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	seen_at    INTEGER NOT NULL           -- unix ms
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -244,6 +274,10 @@ func (s *Store) Finish(sess *Session, files []File, events []Event) error {
 			return err
 		}
 	}
+	// The final timeline replaces the steps saved while the session ran.
+	if _, err := tx.Exec(`DELETE FROM events WHERE session_id = ?`, sess.ID); err != nil {
+		return err
+	}
 	for i, e := range events {
 		if _, err := tx.Exec(
 			`INSERT OR REPLACE INTO events (session_id, seq, at, path, kind, insertions, deletions, blob)
@@ -262,12 +296,32 @@ func (s *Store) Finish(sess *Session, files []File, events []Event) error {
 	); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM live WHERE session_id = ?`, sess.ID); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// Heartbeat marks a session as still being recorded.
+func (s *Store) Heartbeat(sessionID int64) error {
+	_, err := s.db.Exec(`INSERT INTO live (session_id, seen_at) VALUES (?, ?)
+		ON CONFLICT(session_id) DO UPDATE SET seen_at = excluded.seen_at`, sessionID, time.Now().UnixMilli())
+	return err
+}
+
+// AddEvent saves one timeline step while the session runs, so viewers see
+// it right away. Finish saves the full timeline again with the same numbers.
+func (s *Store) AddEvent(sessionID int64, seq int, e Event) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO events (session_id, seq, at, path, kind, insertions, deletions, blob)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		sessionID, seq, e.At.UnixMilli(), e.Path, e.Kind, e.Insertions, e.Deletions, e.Blob)
+	return err
 }
 
 const selectSession = `SELECT id, repo, cwd, command, label, started_at, ended_at, exit_code,
 	before_sha, after_sha, files_changed, insertions, deletions,
-	(SELECT SUM(cost_usd) FROM transcripts t WHERE t.session_id = sessions.id)
+	(SELECT SUM(cost_usd) FROM transcripts t WHERE t.session_id = sessions.id),
+	(SELECT seen_at FROM live l WHERE l.session_id = sessions.id)
 	FROM sessions`
 
 // Get returns one session by ID.
@@ -462,10 +516,15 @@ func scanSession(row scanner) (*Session, error) {
 		endedMs   sql.NullInt64
 		exitCode  sql.NullInt64
 		cost      sql.NullFloat64
+		seenMs    sql.NullInt64
 	)
 	if err := row.Scan(&sess.ID, &sess.Repo, &sess.Cwd, &cmd, &sess.Label, &startedMs, &endedMs, &exitCode,
-		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions, &cost); err != nil {
+		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions, &cost, &seenMs); err != nil {
 		return nil, err
+	}
+	if seenMs.Valid {
+		t := time.UnixMilli(seenMs.Int64)
+		sess.SeenAt = &t
 	}
 	if cost.Valid {
 		sess.CostUSD = &cost.Float64

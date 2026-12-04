@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -73,11 +74,25 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	// Steps reach the live monitor through mon once it exists; the watcher
 	// starts first so it is ready before the agent is.
 	var mon atomic.Pointer[live.Monitor]
+	// Steps are also saved as they happen, so `tracelet tui` can follow the
+	// session live. They are numbered here, in the order recorded, which is
+	// how Finish numbers them too.
+	type liveStep struct {
+		seq int
+		ev  watch.Event
+	}
+	liveSteps := make(chan liveStep, 4096)
+	var nSteps int
 	var rec *watch.Recorder
 	if watchFiles {
 		opts := watch.Options{OnEvent: func(e watch.Event) {
 			if m := mon.Load(); m != nil {
 				m.AddStep(e)
+			}
+			nSteps++ // only the recorder's goroutine calls OnEvent
+			select {
+			case liveSteps <- liveStep{nSteps, e}:
+			default: // the viewer falls behind; Finish saves every step anyway
 			}
 		}}
 		if rec, err = watch.Start(repo, before, opts); err != nil {
@@ -117,6 +132,40 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 
+	// Keep viewers up to date: a heartbeat, and each step as it lands.
+	_ = st.Heartbeat(sess.ID)
+	stopBeat := make(chan struct{})
+	beatDone := make(chan struct{})
+	go func() {
+		defer close(beatDone)
+		t := time.NewTicker(store.HeartbeatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopBeat:
+				return
+			case <-t.C:
+				_ = st.Heartbeat(sess.ID)
+			}
+		}
+	}()
+	stepsSaved := make(chan struct{})
+	go func() {
+		defer close(stepsSaved)
+		for ls := range liveSteps {
+			e := ls.ev
+			_ = st.AddEvent(sess.ID, ls.seq, store.Event{At: e.At, Path: e.Path, Kind: string(e.Kind),
+				Insertions: e.Insertions, Deletions: e.Deletions, Blob: e.Blob})
+		}
+	}()
+	stopLive := sync.OnceFunc(func() {
+		close(stopBeat)
+		<-beatDone
+		close(liveSteps) // only once the recorder has stopped calling OnEvent
+		<-stepsSaved
+	})
+	defer stopLive()
+
 	// Live alerts are best-effort: the full report still comes at the end.
 	// Each alert goes to the user (per --alerts) and to an inbox the agent
 	// reads through `tracelet hook`.
@@ -137,6 +186,11 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	m, err := live.New(live.Config{
 		Repo: repo, Before: before, Start: sess.StartedAt, Notify: notify,
 		Readers: []transcript.Reader{transcript.ClaudeCode{}, transcript.Events{File: eventsFile.Name()}},
+		OnTranscripts: func(found []*transcript.Transcript) {
+			ts, actions := toStore(found)
+			sortActions(actions)
+			_ = st.SaveTranscripts(sess.ID, ts, actions)
+		},
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tracelet: live alerts off: %v\n", err)
@@ -171,6 +225,7 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 				Insertions: e.Insertions, Deletions: e.Deletions, Blob: e.Blob}
 		}
 	}
+	stopLive() // the recorder has stopped, so no more steps can arrive
 
 	sess.EndedAt, sess.ExitCode = &end, &code
 	after, err := snapshot.Take(repo, fmt.Sprintf("tracelet: after session %d", sess.ID))

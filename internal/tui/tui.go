@@ -48,7 +48,7 @@ const (
 
 // refreshEvery is how often the session list reloads, so sessions recorded
 // in another terminal show up without restarting the TUI.
-var refreshEvery = 2 * time.Second // a var so tests can shorten it
+var refreshEvery = time.Second // a var so tests can shorten it
 
 // Model is the Bubble Tea model.
 type Model struct {
@@ -67,12 +67,13 @@ type Model struct {
 	loaded   bool
 
 	// detail screen
-	rep     *report.Report
-	rows    []report.Row
-	tab     tab
-	cur     [numTabs]int
-	verbose bool
-	loading bool
+	rep        *report.Report
+	rows       []report.Row
+	tab        tab
+	cur        [numTabs]int
+	verbose    bool
+	loading    bool
+	refreshing bool // a reload of a running session is in flight
 
 	// diff screen
 	vp        viewport.Model
@@ -91,8 +92,9 @@ type (
 		err      error
 	}
 	reportMsg struct {
-		rep *report.Report
-		err error
+		rep     *report.Report
+		err     error
+		refresh bool // a reload of the open session, not a newly opened one
 	}
 	diffMsg struct {
 		title, body string
@@ -109,15 +111,15 @@ func (m Model) loadSessions() tea.Cmd {
 	}
 }
 
-func (m Model) loadReport(id int64) tea.Cmd {
+func (m Model) loadReport(id int64, refresh bool) tea.Cmd {
 	st := m.st
 	return func() tea.Msg {
 		s, err := st.Get(id)
 		if err != nil {
-			return reportMsg{err: err}
+			return reportMsg{err: err, refresh: refresh}
 		}
 		r, err := report.Load(st, s)
-		return reportMsg{r, err}
+		return reportMsg{r, err, refresh}
 	}
 }
 
@@ -129,7 +131,7 @@ func tick() tea.Cmd {
 func (m Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.loadSessions(), tick()}
 	if m.openID != 0 {
-		cmds = append(cmds, m.loadReport(m.openID))
+		cmds = append(cmds, m.loadReport(m.openID, false))
 	}
 	return tea.Batch(cmds...)
 }
@@ -164,12 +166,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
-		if m.screen == screenList {
+		switch {
+		case m.screen == screenList:
 			return m, tea.Batch(m.loadSessions(), tick())
+		case m.screen == screenDetail && m.rep != nil && m.rep.Session.Running() && !m.refreshing:
+			// A session still being recorded: reload it to follow along.
+			m.refreshing = true
+			return m, tea.Batch(m.loadReport(m.rep.Session.ID, true), tick())
 		}
 		return m, tick()
 
 	case reportMsg:
+		if msg.refresh {
+			return m.applyRefresh(msg), nil
+		}
 		m.loading = false
 		if msg.err != nil {
 			m.status = "error: " + msg.err.Error()
@@ -177,6 +187,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.rep, m.screen, m.status = msg.rep, screenDetail, ""
 		m.rows = m.rep.Timeline(m.verbose)
+		m.tab, m.cur = tabTimeline, [numTabs]int{}
+		if m.rep.Session.Running() {
+			m.cur[tabTimeline] = max(0, len(m.rows)-1) // follow the newest step
+		}
 		if m.openID != 0 { // opened from the command line: select it in the list too
 			for i, s := range m.sessions {
 				if s.ID == m.openID {
@@ -226,7 +240,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "enter", "right", "l":
 			if len(m.sessions) > 0 && !m.loading {
 				m.loading = true
-				return m, m.loadReport(m.sessions[m.listCur].ID)
+				return m, m.loadReport(m.sessions[m.listCur].ID, false)
 			}
 		case "r":
 			return m, m.loadSessions()
@@ -305,6 +319,36 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.move(1 << 30), nil
 	}
 	return m, nil
+}
+
+// applyRefresh swaps in a reloaded report of the open session, keeping the
+// tab and the selection. A cursor on the newest step follows new steps.
+func (m Model) applyRefresh(msg reportMsg) Model {
+	m.refreshing = false
+	if msg.err != nil || m.rep == nil || m.screen != screenDetail || msg.rep.Session.ID != m.rep.Session.ID {
+		return m // gone back to the list, or opened another session meanwhile
+	}
+	following := len(m.rows) == 0 || m.cur[tabTimeline] == len(m.rows)-1
+	var at report.Row
+	if len(m.rows) > 0 {
+		at = m.rows[m.cur[tabTimeline]]
+	}
+	m.rep = msg.rep
+	m.rows = m.rep.Timeline(m.verbose)
+	if following {
+		m.cur[tabTimeline] = max(0, len(m.rows)-1)
+	} else {
+		for i, row := range m.rows {
+			if sameRow(row, at) {
+				m.cur[tabTimeline] = i
+				break
+			}
+		}
+	}
+	for t := tab(0); t < numTabs; t++ {
+		m.cur[t] = clamp(m.cur[t], m.tabLen(t))
+	}
+	return m
 }
 
 // move shifts the cursor of the current list by delta, clamped.

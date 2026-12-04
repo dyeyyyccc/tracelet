@@ -41,6 +41,9 @@ type Config struct {
 	Notify func(Alert)
 	// Every is how often to look for changes. Default 1s.
 	Every time.Duration
+	// OnTranscripts, if set, is called with every transcript found so far
+	// whenever one of them changed, from the monitor's goroutine.
+	OnTranscripts func([]*transcript.Transcript)
 }
 
 // Monitor watches a running session. Create it with New, feed it steps with
@@ -169,6 +172,7 @@ func (m *Monitor) Check() {
 func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 	w := transcript.Window{Repo: m.cfg.Repo, Start: m.cfg.Start, End: time.Now()}
 	var all []transcript.Action
+	var found []*transcript.Transcript
 	for _, r := range m.cfg.Readers {
 		files, err := r.Find(w)
 		if err != nil {
@@ -192,8 +196,12 @@ func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 			if p.trans != nil && !p.trans.Empty() {
 				hasTranscript = true
 				all = append(all, p.trans.Actions...)
+				found = append(found, p.trans)
 			}
 		}
+	}
+	if grew && m.cfg.OnTranscripts != nil {
+		m.cfg.OnTranscripts(found)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].At.Before(all[j].At) })
 	for i, a := range all {
@@ -207,33 +215,12 @@ func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 // rulesInput describes the session so far as the rules see it: each file's
 // net change from its state before the session to its latest step.
 func (m *Monitor) rulesInput(steps []loops.Step, hasTranscript bool) rules.Input {
-	last := map[string]loops.Step{}
-	var order []string
-	for _, s := range steps {
-		if _, ok := last[s.Path]; !ok {
-			order = append(order, s.Path)
-		}
-		last[s.Path] = s
-	}
 	in := rules.Input{HasTranscript: hasTranscript, Running: true}
-	for _, path := range order {
-		s, base := last[path], m.src.Baseline(path)
-		switch {
-		case s.Kind == string(watch.Deleted) && base == "":
-			continue // created and deleted again
-		case s.Kind == string(watch.Deleted):
-			in.Changes = append(in.Changes, rules.Change{Path: path, Status: "D"})
-		case s.Blob == base:
-			continue // back to how it started
-		case base == "":
-			in.Changes = append(in.Changes, rules.Change{Path: path, Status: "A"})
-		default:
-			in.Changes = append(in.Changes, rules.Change{Path: path, Status: "M"})
-		}
-	}
 	for _, s := range steps {
-		in.Steps = append(in.Steps, rules.Step{Seq: s.Seq, At: s.At, Path: s.Path})
+		in.Steps = append(in.Steps, rules.Step{Seq: s.Seq, At: s.At, Path: s.Path, Kind: s.Kind, Blob: s.Blob})
 	}
+	in.Changes = rules.NetChanges(in.Steps, m.src.Baseline)
+	last := rules.LastBlobs(in.Steps)
 	blob := func(sha string) (string, bool) {
 		if sha == "" {
 			return "", false
@@ -242,12 +229,7 @@ func (m *Monitor) rulesInput(steps []loops.Step, hasTranscript bool) rules.Input
 		return out, err == nil
 	}
 	in.Before = func(path string) (string, bool) { return blob(m.src.Baseline(path)) }
-	in.After = func(path string) (string, bool) {
-		if s, ok := last[path]; ok && s.Kind != string(watch.Deleted) {
-			return blob(s.Blob)
-		}
-		return "", false
-	}
+	in.After = func(path string) (string, bool) { return blob(last[path]) }
 	return in
 }
 

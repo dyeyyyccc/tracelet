@@ -115,7 +115,7 @@ func (m Model) viewList() string {
 		for _, s := range m.sessions {
 			idW = max(idW, len(fmt.Sprintf("#%d", s.ID)))
 		}
-		cols := fmt.Sprintf("  %-*s %-9s %-9s %-9s %-16s %-7s %s", idW, "ID", "STARTED", "DURATION", "EXIT", "CHANGES", "COST", "TASK")
+		cols := fmt.Sprintf("  %-*s %-9s %-9s %-11s %-16s %-7s %s", idW, "ID", "STARTED", "DURATION", "EXIT", "CHANGES", "COST", "TASK")
 		lines = append(lines, styleDim.Render(cols))
 		top, end := window(m.listCur, len(m.sessions), bodyH)
 		for i := top; i < end; i++ {
@@ -131,9 +131,6 @@ func (m Model) viewList() string {
 
 func (m Model) listRow(s *store.Session, idW int, selected bool) string {
 	exit := format.Exit(s)
-	if s.EndedAt == nil {
-		exit = "running"
-	}
 	cost := "-"
 	if s.CostUSD != nil {
 		cost = format.Cost(*s.CostUSD)
@@ -143,7 +140,7 @@ func (m Model) listRow(s *store.Session, idW int, selected bool) string {
 		fmt.Sprintf("%-*s", idW, fmt.Sprintf("#%d", s.ID)),
 		fmt.Sprintf("%-9s", format.TimeAgo(s.StartedAt)),
 		fmt.Sprintf("%-9s", format.Duration(s.Duration())),
-		fmt.Sprintf("%-9s", exit),
+		fmt.Sprintf("%-11s", exit),
 		fmt.Sprintf("%-16s", format.Changes(s)),
 		fmt.Sprintf("%-7s", cost),
 		task,
@@ -271,6 +268,9 @@ func (m Model) bodyHeight() int { return m.height - detailChrome }
 
 func (m Model) timelineLines() []string {
 	if len(m.rows) == 0 {
+		if m.rep.Session.Running() {
+			return []string{"", styleDim.Render("  Recording. Steps appear here as the agent works.")}
+		}
 		return []string{"", styleDim.Render("  Nothing recorded. Sessions run with --no-watch and no transcript have no timeline.")}
 	}
 	s := m.rep.Session

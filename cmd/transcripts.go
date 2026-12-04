@@ -53,6 +53,19 @@ func collectTranscripts(st *store.Store, s *store.Session, eventsFile string,
 		}
 	}
 
+	newTs, newActions := toStore(found)
+	ts, actions = append(ts, newTs...), append(actions, newActions...)
+	sortActions(actions)
+	if err := st.SaveTranscripts(s.ID, ts, actions); err != nil {
+		return nil, warnings, err
+	}
+	return actions, warnings, nil
+}
+
+// toStore converts parsed transcripts to what the store saves.
+func toStore(found []*transcript.Transcript) ([]store.Transcript, []store.Action) {
+	var ts []store.Transcript
+	var actions []store.Action
 	for _, t := range found {
 		ts = append(ts, store.Transcript{
 			Agent: t.Agent, File: t.File, Models: t.Models, CostUSD: t.CostUSD,
@@ -65,14 +78,15 @@ func collectTranscripts(st *store.Store, s *store.Session, eventsFile string,
 			})
 		}
 	}
+	return ts, actions
+}
+
+// sortActions orders actions by time and numbers them as SaveTranscripts does.
+func sortActions(actions []store.Action) {
 	sort.SliceStable(actions, func(i, j int) bool { return actions[i].At.Before(actions[j].At) })
 	for i := range actions {
-		actions[i].Seq = i + 1 // as SaveTranscripts numbers them
+		actions[i].Seq = i + 1
 	}
-	if err := st.SaveTranscripts(s.ID, ts, actions); err != nil {
-		return nil, warnings, err
-	}
-	return actions, warnings, nil
 }
 
 func countKind(actions []store.Action, kind string) int {

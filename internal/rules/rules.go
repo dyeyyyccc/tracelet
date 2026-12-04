@@ -156,6 +156,51 @@ type Step struct {
 	Seq  int
 	At   time.Time
 	Path string
+	Kind string // created, modified, deleted (only NetChanges needs it)
+	Blob string // content after the step; "" when deleted
+}
+
+// NetChanges is the net change to each file a timeline touched, from its
+// state before the session (baseline gives its blob, "" if it didn't
+// exist) to its latest step, in the order files were first touched. Files
+// back to how they started are left out. It describes a session that is
+// still running; a finished one has its changes saved.
+func NetChanges(steps []Step, baseline func(path string) string) []Change {
+	last := map[string]Step{}
+	var order []string
+	for _, s := range steps {
+		if _, ok := last[s.Path]; !ok {
+			order = append(order, s.Path)
+		}
+		last[s.Path] = s
+	}
+	var out []Change
+	for _, path := range order {
+		s, base := last[path], baseline(path)
+		switch {
+		case s.Kind == "deleted" && base == "":
+			// created and deleted again
+		case s.Kind == "deleted":
+			out = append(out, Change{Path: path, Status: "D"})
+		case s.Blob == base:
+			// back to how it started
+		case base == "":
+			out = append(out, Change{Path: path, Status: "A"})
+		default:
+			out = append(out, Change{Path: path, Status: "M"})
+		}
+	}
+	return out
+}
+
+// LastBlobs maps each file to its content after its latest step ("" when
+// deleted).
+func LastBlobs(steps []Step) map[string]string {
+	m := map[string]string{}
+	for _, s := range steps {
+		m[s.Path] = s.Blob
+	}
+	return m
 }
 
 // Command is a command the agent ran, from its transcript.
