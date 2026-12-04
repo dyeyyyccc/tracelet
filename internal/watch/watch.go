@@ -51,6 +51,9 @@ type Options struct {
 	// Settle is how long a path must be quiet before its change is recorded.
 	// Default 300ms.
 	Settle time.Duration
+	// OnEvent, if set, is called with each change as it is recorded, from
+	// the recorder's goroutine. It must not block.
+	OnEvent func(Event)
 }
 
 // Recorder watches a work tree. All mutable state is owned by the loop
@@ -58,6 +61,7 @@ type Options struct {
 type Recorder struct {
 	root      string
 	settle    time.Duration
+	onEvent   func(Event)
 	w         *fsnotify.Watcher
 	emptyBlob string
 
@@ -82,6 +86,7 @@ func Start(root, baseline string, opts Options) (*Recorder, error) {
 	r := &Recorder{
 		root:        root,
 		settle:      opts.Settle,
+		onEvent:     opts.OnEvent,
 		known:       map[string]string{},
 		ignoredDirs: map[string]bool{},
 		pending:     map[string]time.Time{},
@@ -274,6 +279,9 @@ func (r *Recorder) flush(force bool) {
 		}
 		ev.Insertions, ev.Deletions = r.numstat(from, to)
 		r.events = append(r.events, ev)
+		if r.onEvent != nil {
+			r.onEvent(ev)
+		}
 	}
 }
 

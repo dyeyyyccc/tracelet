@@ -171,6 +171,9 @@ type Input struct {
 	Steps         []Step
 	Commands      []Command
 	HasTranscript bool
+	// Running means the session hasn't ended: rules with unless_ran are
+	// skipped, since the agent may still be about to run the command.
+	Running bool
 	// Before and After return a file's content at the start and end of the
 	// session; ok is false when it didn't exist.
 	Before, After func(path string) (content string, ok bool)
@@ -204,6 +207,9 @@ func Check(cfg *Config, in Input) []Finding {
 		}
 	}
 	for i := range cfg.Rules {
+		if in.Running && cfg.Rules[i].ran != nil {
+			continue
+		}
 		out = append(out, cfg.Rules[i].check(in)...)
 	}
 	return out

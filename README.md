@@ -70,6 +70,32 @@ all of them and marks the steps involved with `↻`.
 Checks run when you view a session, so improvements to the detectors apply to
 old sessions too.
 
+### Live alerts
+
+You don't have to wait for the agent to exit. While it runs, `tracelet run`
+re-checks the session every time a file settles or the transcript grows, and
+reports each new loop or broken [repo rule](#repo-rules) once, as soon as it
+appears. A loop that gets worse (3 rewrites, then 4) is reported again.
+
+```
+tracelet (+7.0s): ↻ possible loop in cart.go: line 9 rewritten 3 times in a row (steps 1, 2, 3)
+tracelet (+8.0s): ↻ possible loop in `go test ./...`: failed 3 times (exit 1) and never passed; edits to cart.go in between
+```
+
+`--alerts` picks where they go:
+
+| Value | Where |
+|---|---|
+| `auto` (default) | a desktop notification if the machine can show one, else stderr |
+| `notify` | desktop notification (`notify-send` on Linux, built in on macOS) |
+| `stderr` | a line in the terminal, between the agent's own output |
+| `off` | only the report at the end |
+
+Values combine, e.g. `--alerts notify,stderr`. A full-screen agent such as
+Claude Code redraws over terminal lines, so desktop notifications work best
+there. Rules with `unless_ran` wait for the end of the session, since the
+agent may still be about to run the command.
+
 ## Repo rules
 
 Every repo has changes an agent shouldn't make to get a task done: lowering a
@@ -246,6 +272,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
 - [x] Interactive TUI (Bubble Tea)
 - [x] Repo rules (`.tracelet.yml`)
+- [x] Live alerts while the agent runs
 - [ ] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 
@@ -265,6 +292,7 @@ internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline
 internal/rules/             repo rules from .tracelet.yml
+internal/live/              live loop and rule alerts during a session
 internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
 internal/store/             SQLite persistence (pure Go, no cgo)
 internal/report/            loads a session and builds its timeline, loops and diffs
