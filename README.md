@@ -16,6 +16,7 @@ tracelet show -v                             # ... including reads, searches, ot
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
 tracelet tui                                 # browse sessions, timelines and diffs
+tracelet view                                # the same in a local web UI
 tracelet rules                               # check this repo's .tracelet.yml
 ```
 
@@ -152,6 +153,29 @@ the file and lists what it checks.
 The step diffs come from the timeline's git blobs, so `tracelet diff 3 --step 2`
 prints the same thing without the TUI.
 
+## Web UI
+
+`tracelet view` serves the same browser in your web browser, at
+`http://127.0.0.1:4317`:
+
+- **Sessions:** every session in the repo with its possible loops and broken
+  rules, newest first, plus the last 7 days' runs, lines changed and spend.
+  It refreshes every 2 seconds, so a session you start in another terminal
+  appears while you watch. `a` (or "all repos") lists every repo.
+- **Session:** the timeline with each step's diff beside it; files with their
+  net change; loop and rule findings that link to the steps involved; and the
+  full diff (`d`). `v` shows reads, searches and other tool calls.
+- Keys: `j`/`k` move, `enter` opens, `tab` or `1`–`4` switch tabs, `esc` goes
+  back, `t` toggles the light and dark themes.
+
+`tracelet view 3` opens session 3. `--port` picks the port (if 4317 is taken
+and you didn't ask for it, a free one is used), `--no-open` skips opening the
+browser, and `--all` starts on every repo, which also works outside a git repo.
+
+It listens on 127.0.0.1 only, refuses requests addressed to any other host
+name, and loads nothing from the network: fonts and code are in the binary.
+A running session shows up straight away; its timeline appears when it ends.
+
 ## Install
 
 ```bash
@@ -246,7 +270,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
 - [x] Interactive TUI (Bubble Tea)
 - [x] Repo rules (`.tracelet.yml`)
-- [ ] `tracelet view`: local web UI in TypeScript
+- [x] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 
 ## Development
@@ -256,11 +280,24 @@ make test
 make build
 ```
 
+The web UI is TypeScript in `web/`, bundled with esbuild into
+`internal/web/dist/`, which is committed so `go install` needs no Node.
+After changing `web/`, rebuild it with Node 22+:
+
+```bash
+make web          # npm ci, typecheck, tests, build
+cd web && npm run watch   # rebuild on save while developing
+```
+
+Its look comes from a design canvas in Doop ("tracelet view — web UI"):
+the tokens at the top of `web/src/styles.css` and the builders in
+`web/src/ui.ts` match the canvas's tokens and components.
+
 Layout:
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff, rescan, rules, tui)
+cmd/                        cobra commands (run, ls, show, diff, rescan, rules, tui, view)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline
@@ -269,6 +306,8 @@ internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVE
 internal/store/             SQLite persistence (pure Go, no cgo)
 internal/report/            loads a session and builds its timeline, loops and diffs
 internal/tui/               interactive browser (Bubble Tea)
+internal/web/               `view`'s HTTP server and JSON API; embeds dist/
+web/                        the web UI (TypeScript, built into internal/web/dist)
 internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```
