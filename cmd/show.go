@@ -9,6 +9,7 @@ import (
 
 	"github.com/dyeyyyccc/tracelet/internal/format"
 	"github.com/dyeyyyccc/tracelet/internal/report"
+	"github.com/dyeyyyccc/tracelet/internal/rules"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
 )
 
@@ -16,7 +17,7 @@ func newShowCmd() *cobra.Command {
 	var noTimeline, verbose bool
 	c := &cobra.Command{
 		Use:   "show [session-id]",
-		Short: "Show a session's files, loops and step-by-step timeline (default: latest)",
+		Short: "Show a session's files, broken rules, loops and timeline (default: latest)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := openStore()
@@ -34,6 +35,7 @@ func newShowCmd() *cobra.Command {
 			}
 			printHeader(r)
 			printFiles(r)
+			printRules(r)
 			printLoops(r)
 			if !noTimeline {
 				printTimeline(r, verbose)
@@ -44,7 +46,7 @@ func newShowCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&noTimeline, "no-timeline", false, "only show the summary, files and loops")
+	c.Flags().BoolVar(&noTimeline, "no-timeline", false, "only show the summary, files, rules and loops")
 	c.Flags().BoolVarP(&verbose, "verbose", "v", false, "include file reads, searches and other tool calls in the timeline")
 	return c
 }
@@ -102,6 +104,26 @@ func printFiles(r *report.Report) {
 	}
 }
 
+// printRules lists the repo rules (.tracelet.yml) the session broke.
+func printRules(r *report.Report) {
+	if r.RulesErr != nil {
+		fmt.Printf("\n%s\n", yellow("Rules not checked: "+r.RulesErr.Error()))
+		return
+	}
+	if len(r.Rules) == 0 {
+		return
+	}
+	fmt.Printf("\n%s %s\n", bold("Broken rules"), dim("("+rules.File+")"))
+	for _, f := range r.Rules {
+		fmt.Printf("  %s %s\n", ruleMark(), f)
+		msg := f.Rule
+		if f.Message != "" {
+			msg += ": " + f.Message
+		}
+		fmt.Printf("      %s\n", dim(msg))
+	}
+}
+
 func printLoops(r *report.Report) {
 	if r.LoopErr != nil {
 		fmt.Printf("\n%s\n", dim(r.LoopErr.Error()))
@@ -138,7 +160,10 @@ func printTimeline(r *report.Report, verbose bool) {
 	fmt.Printf("\n%s\n", bold("Timeline"))
 	for i, row := range rows {
 		mark := " "
-		if row.Mark > 0 {
+		switch {
+		case row.Rule:
+			mark = ruleMark()
+		case row.Mark > 0:
 			mark = severityMark(row.Mark)
 		}
 		line := fmt.Sprintf("%s %s  %s  %s", mark,

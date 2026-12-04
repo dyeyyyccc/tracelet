@@ -41,6 +41,7 @@ type tab int
 const (
 	tabTimeline tab = iota
 	tabFiles
+	tabRules
 	tabLoops
 	numTabs
 )
@@ -251,7 +252,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.tab = (m.tab + 1) % numTabs
 		case "shift+tab", "[":
 			m.tab = (m.tab + numTabs - 1) % numTabs
-		case "1", "2", "3":
+		case "1", "2", "3", "4":
 			m.tab = tab(key[0] - '1')
 		case "v":
 			// Keep the cursor on the same step or action. If it was on a row
@@ -332,6 +333,8 @@ func (m Model) tabLen(t tab) int {
 		return len(m.rows)
 	case tabFiles:
 		return len(m.rep.Files)
+	case tabRules:
+		return len(m.rep.Rules)
 	default:
 		return len(m.rep.Loops.Findings)
 	}
@@ -358,6 +361,23 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 
 	case tabFiles:
 		path := rep.Files[m.cur[tabFiles]].Path
+		m.loading = true
+		return m, func() tea.Msg {
+			body, err := rep.FileDiff(path)
+			return diffMsg{"session diff · " + path, body, err}
+		}
+
+	case tabRules:
+		// Jump to the first step that broke the rule; without a timeline,
+		// open the file's diff instead.
+		f := rep.Rules[m.cur[tabRules]]
+		for i, row := range m.rows {
+			if row.Event != nil && contains(f.Steps, row.Event.Seq) {
+				m.tab, m.cur[tabTimeline] = tabTimeline, i
+				return m, nil
+			}
+		}
+		path := f.Paths[0]
 		m.loading = true
 		return m, func() tea.Msg {
 			body, err := rep.FileDiff(path)

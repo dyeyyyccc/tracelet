@@ -264,3 +264,24 @@ func TestRefreshKeepsSelection(t *testing.T) {
 		t.Fatalf("selection moved after refresh: %q", d.selected())
 	}
 }
+
+func TestRulesTab(t *testing.T) {
+	st, repo := fixture(t)
+	d := newDriver(t, st, repo, 2)
+	d.key("3")
+	d.expect("Rules (0)", "No .tracelet.yml in this repo")
+
+	// Rules added after the session still apply to it.
+	rules := "rules:\n  - name: protect-a\n    paths: [a.go]\n    message: a.go is generated\n"
+	if err := os.WriteFile(filepath.Join(repo, ".tracelet.yml"), []byte(rules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.key("esc", "enter", "3")
+	d.expect("1 broken rule · a.go: modified", "Rules (1)", "a.go: modified  protect-a: a.go is generated")
+
+	d.key("enter") // jumps to the step that broke it
+	d.expect("Timeline (4)")
+	if sel := d.selected(); !strings.HasPrefix(sel, "▸!") || !strings.Contains(sel, "a.go") {
+		t.Fatalf("expected the a.go step selected and marked !, got %q", sel)
+	}
+}

@@ -159,6 +159,16 @@ func runSession(label string, watchFiles bool, argv []string) error {
 		return err
 	}
 
+	// Repo rules first: a broken rule matters more than a possible loop.
+	ts, _ := st.Transcripts(sess.ID)
+	broken, _, err := report.CheckRules(sess, files, events, actions, len(ts) > 0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tracelet: warning: rules not checked: %v\n", err)
+	}
+	for _, f := range broken {
+		fmt.Fprintf(os.Stderr, "tracelet: %s broke rule %s: %s\n", ruleMark(), bold(f.Rule), f)
+	}
+
 	res, err := report.DetectLoops(sess, events, actions)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tracelet: warning: %v\n", err)

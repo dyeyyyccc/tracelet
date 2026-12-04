@@ -16,6 +16,7 @@ tracelet show -v                             # ... including reads, searches, ot
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
 tracelet tui                                 # browse sessions, timelines and diffs
+tracelet rules                               # check this repo's .tracelet.yml
 ```
 
 ```
@@ -69,6 +70,52 @@ all of them and marks the steps involved with `↻`.
 Checks run when you view a session, so improvements to the detectors apply to
 old sessions too.
 
+## Repo rules
+
+Every repo has changes an agent shouldn't make to get a task done: lowering a
+test threshold, editing a fixture, skipping a check. Write them down in
+`.tracelet.yml` at the repo root and tracelet flags sessions that break them,
+in `run`, `show` and `tui`:
+
+```yaml
+rules:
+  - name: gate-lowered
+    paths: [eval/suite.ts]
+    lowered: 'min:\s*([0-9.]+)'
+    message: Don't lower a threshold to make a change pass.
+
+  - name: fixtures
+    paths: ["testdata/**", "templates/*.json"]
+    message: Don't edit fixtures to make a test pass.
+
+  - name: retrieval
+    paths: [src/lib/rag.ts, src/lib/escalate.ts]
+    unless_ran: 'npm test'
+    message: Retrieval changes must pass the full test suite.
+```
+
+```
+$ tracelet run -- claude
+tracelet: ! broke rule gate-lowered: eval/suite.ts: lowered 0.83 → 0.80: { name: "hit_at_1", min: 0.80 }, // 50/60
+tracelet: ! broke rule retrieval: src/lib/rag.ts: modified; `npm test` didn't run after the last change
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. Shown with each finding. |
+| `paths` | Required. Repo-relative patterns: `*` matches within a folder, `**` across folders. |
+| `message` | Why the rule exists, shown under each finding. |
+| `lowered` | A regex with one group around a number. The rule fires only when one of those numbers went down; numbers are matched up by the text before them on their line. Deleting the file also fires. |
+| `unless_ran` | A regex for a command. The rule doesn't fire if a matching command passed after the last change to those files. Needs a transcript. |
+
+Without `lowered` or `unless_ran`, any change to a matching file fires.
+Rules are compared against the session's net change, from start to end.
+
+The rules come from the repo as it was when the session started, so an agent
+can't turn a rule off by editing `.tracelet.yml`; doing so is flagged too.
+Rules added later still apply to older sessions. `tracelet rules` validates
+the file and lists what it checks.
+
 ## Interactive TUI
 
 `tracelet tui` opens a full-screen browser over the same data:
@@ -78,7 +125,7 @@ old sessions too.
   claude-code (<model>) · 3m32s · 1 file +4 -1 · 1.4k output tokens · $0.37
   ↻ 2 possible loops · `go test ./...`: failed 3 times (exit 1) and never passed
 
-  Timeline (8)   Files (1)   Loops (2)
+  Timeline (8)   Files (1)   Rules (0)   Loops (2)
 
       +0:00  prompt    “fix the expired-token bug in login.go”
 ▸↻    +0:24  modified  login.go       +4 -1
@@ -94,6 +141,7 @@ old sessions too.
   on a prompt or command to see it in full with its exit code and duration.
   `v` also shows reads, searches and other tool calls.
 - **Files:** the whole session's diff for one file.
+- **Rules:** the repo rules the session broke; `enter` jumps to the step.
 - **Loops:** `enter` jumps to the first timeline step involved in a finding.
 - `d` opens the full session diff from anywhere in a session. Diffs scroll
   with `↑↓`, `pgup`/`pgdn`, `g`/`G`. `esc` goes back and `q` quits.
@@ -197,6 +245,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [ ] Readers for Codex CLI and Aider transcripts
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
 - [x] Interactive TUI (Bubble Tea)
+- [x] Repo rules (`.tracelet.yml`)
 - [ ] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 
@@ -211,10 +260,11 @@ Layout:
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff, rescan, tui)
+cmd/                        cobra commands (run, ls, show, diff, rescan, rules, tui)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline
+internal/rules/             repo rules from .tracelet.yml
 internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
 internal/store/             SQLite persistence (pure Go, no cgo)
 internal/report/            loads a session and builds its timeline, loops and diffs

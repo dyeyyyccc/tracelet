@@ -30,7 +30,7 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newRunCmd(), newLsCmd(), newShowCmd(), newDiffCmd(), newRescanCmd(), newTuiCmd())
+	root.AddCommand(newRunCmd(), newLsCmd(), newShowCmd(), newDiffCmd(), newRescanCmd(), newRulesCmd(), newTuiCmd())
 	return root
 }
 

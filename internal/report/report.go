@@ -13,6 +13,7 @@ import (
 
 	"github.com/dyeyyyccc/tracelet/internal/gitx"
 	"github.com/dyeyyyccc/tracelet/internal/loops"
+	"github.com/dyeyyyccc/tracelet/internal/rules"
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
@@ -27,6 +28,9 @@ type Report struct {
 	Transcripts []store.Transcript
 	Loops       loops.Result
 	LoopErr     error // loop detection could not run (shown, not fatal)
+	Rules       []rules.Finding
+	RulesErr    error  // the repo's rules file could not be read (shown, not fatal)
+	RulesFrom   string // which rules file was used; "" when the repo has none
 }
 
 // Load reads a session's data from the store and runs loop detection.
@@ -46,7 +50,41 @@ func Load(st *store.Store, s *store.Session) (*Report, error) {
 		return nil, err
 	}
 	r.Loops, r.LoopErr = DetectLoops(s, r.Events, r.Actions)
+	r.Rules, r.RulesFrom, r.RulesErr = CheckRules(s, r.Files, r.Events, r.Actions, len(r.Transcripts) > 0)
 	return r, nil
+}
+
+// CheckRules runs the repo's .tracelet.yml rules over a session. from says
+// which version of the rules file was used, "" when the repo has none.
+func CheckRules(s *store.Session, files []store.File, events []store.Event, actions []store.Action,
+	hasTranscript bool) (found []rules.Finding, from string, err error) {
+
+	cfg, err := rules.Load(s.Repo, s.BeforeSHA)
+	if err != nil || cfg == nil {
+		return nil, "", err
+	}
+	content := func(sha string) func(string) (string, bool) {
+		return func(path string) (string, bool) {
+			if sha == "" {
+				return "", false
+			}
+			out, err := gitx.Run(s.Repo, nil, nil, "cat-file", "-p", sha+":"+path)
+			return out, err == nil
+		}
+	}
+	in := rules.Input{HasTranscript: hasTranscript, Before: content(s.BeforeSHA), After: content(s.AfterSHA)}
+	for _, f := range files {
+		in.Changes = append(in.Changes, rules.Change{Path: f.Path, Status: f.Status})
+	}
+	for _, e := range events {
+		in.Steps = append(in.Steps, rules.Step{Seq: e.Seq, At: e.At, Path: e.Path})
+	}
+	for _, a := range actions {
+		if a.Kind == transcript.Command {
+			in.Commands = append(in.Commands, rules.Command{At: a.At, Text: a.Summary, Failed: a.Failed})
+		}
+	}
+	return rules.Check(cfg, in), cfg.From, nil
 }
 
 // DetectLoops runs loop detection over a session's file timeline and the
@@ -126,6 +164,7 @@ func (r *Report) EditCounts() map[string]int {
 type Row struct {
 	At     time.Time
 	Mark   loops.Severity // 0 = not part of a loop finding
+	Rule   bool           // the step broke one of the repo's rules
 	Kind   string         // created/modified/deleted, or an action kind
 	Text   string
 	Event  *store.Event  // set for file changes
@@ -149,6 +188,13 @@ func (r *Report) Timeline(verbose bool) []Row {
 		}
 	}
 
+	ruleSteps := map[int]bool{}
+	for _, f := range r.Rules {
+		for _, seq := range f.Steps {
+			ruleSteps[seq] = true
+		}
+	}
+
 	var rows []Row
 	for i := range r.Actions {
 		a := &r.Actions[i]
@@ -168,7 +214,7 @@ func (r *Report) Timeline(verbose bool) []Row {
 	nActions := len(rows)
 	for i := range r.Events {
 		e := &r.Events[i]
-		rows = append(rows, Row{At: e.At, Mark: stepMarks[e.Seq], Kind: e.Kind, Text: e.Path, Event: e})
+		rows = append(rows, Row{At: e.At, Mark: stepMarks[e.Seq], Rule: ruleSteps[e.Seq], Kind: e.Kind, Text: e.Path, Event: e})
 	}
 	// At the same instant, the agent's action comes before the file change
 	// it caused.

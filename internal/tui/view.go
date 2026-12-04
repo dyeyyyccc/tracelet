@@ -11,6 +11,7 @@ import (
 	"github.com/dyeyyyccc/tracelet/internal/format"
 	"github.com/dyeyyyccc/tracelet/internal/loops"
 	"github.com/dyeyyyccc/tracelet/internal/report"
+	"github.com/dyeyyyccc/tracelet/internal/rules"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
 )
@@ -207,6 +208,7 @@ func (m Model) viewDetail() string {
 	tabs := []string{
 		fmt.Sprintf("Timeline (%d)", len(m.rows)),
 		fmt.Sprintf("Files (%d)", len(r.Files)),
+		fmt.Sprintf("Rules (%d)", len(r.Rules)),
 		fmt.Sprintf("Loops (%d)", len(r.Loops.Findings)),
 	}
 	for i := range tabs {
@@ -220,7 +222,7 @@ func (m Model) viewDetail() string {
 	lines := []string{
 		m.titleBar(title, exit+" "),
 		"  " + styleDim.Render(strings.Join(info, " · ")),
-		"  " + loopLine,
+		"  " + m.summaryLine(loopLine),
 		"",
 		"  " + strings.Join(tabs, "   "),
 	}
@@ -231,6 +233,8 @@ func (m Model) viewDetail() string {
 		body = m.timelineLines()
 	case tabFiles:
 		body = m.fileLines()
+	case tabRules:
+		body = m.ruleLines()
 	default:
 		body = m.loopLines()
 	}
@@ -246,6 +250,7 @@ func (m Model) viewDetail() string {
 	help := map[tab]string{
 		tabTimeline: "↑↓ move · enter diff/details · d full diff · v all tools: " + verbose + " · tab switch · esc back",
 		tabFiles:    "↑↓ move · enter file diff · d full diff · tab switch · esc back",
+		tabRules:    "↑↓ move · enter jump to timeline · tab switch · esc back",
 		tabLoops:    "↑↓ move · enter jump to timeline · tab switch · esc back",
 	}[m.tab]
 	lines = append(lines, m.footer(help))
@@ -285,20 +290,80 @@ func (m Model) timelineLines() []string {
 		label, note := rowLabel(row), rowNote(row)
 		pad := strings.Repeat(" ", textW-len([]rune(text)))
 		if i == m.cur[tabTimeline] {
-			plain := fmt.Sprintf("▸%s %s  %-8s  %s%s  %s ", markChar(row.Mark), offset, displayKind(row.Kind), text, pad, ansi.Strip(note))
+			plain := fmt.Sprintf("▸%s %s  %-8s  %s%s  %s ", markChar(row), offset, displayKind(row.Kind), text, pad, ansi.Strip(note))
 			out = append(out, styleSelected.Render(plain))
 			continue
 		}
-		out = append(out, fmt.Sprintf(" %s %s  %s  %s%s  %s", mark(row.Mark), styleDim.Render(offset), label, text, pad, note))
+		out = append(out, fmt.Sprintf(" %s %s  %s  %s%s  %s", rowMark(row), styleDim.Render(offset), label, text, pad, note))
 	}
 	return out
 }
 
-func markChar(sev loops.Severity) string {
-	if sev > 0 {
+// rowMark is the timeline's mark column: ! for a broken rule, else ↻ for
+// a possible loop.
+func rowMark(row report.Row) string {
+	if row.Rule {
+		return ruleMark
+	}
+	return mark(row.Mark)
+}
+
+func markChar(row report.Row) string {
+	switch {
+	case row.Rule:
+		return "!"
+	case row.Mark > 0:
 		return "↻"
 	}
 	return " "
+}
+
+var ruleMark = styleRed.Bold(true).Render("!")
+
+// summaryLine is the line under the session info: broken rules first, as
+// they matter more than possible loops.
+func (m Model) summaryLine(loopLine string) string {
+	r := m.rep
+	switch {
+	case r.RulesErr != nil:
+		return styleYellow.Render("rules not checked: "+r.RulesErr.Error()) + styleDim.Render(" · ") + loopLine
+	case len(r.Rules) == 0:
+		return loopLine
+	}
+	n := len(r.Rules)
+	line := ruleMark + " " + styleBold.Render(fmt.Sprintf("%d broken %s", n, format.Plural(n, "rule", "rules")))
+	if k := len(r.Loops.Findings); k > 0 {
+		line += styleDim.Render(fmt.Sprintf(" · %d possible %s", k, format.Plural(k, "loop", "loops")))
+	}
+	return line + styleDim.Render(" · ") + r.Rules[0].String()
+}
+
+func (m Model) ruleLines() []string {
+	r := m.rep
+	switch {
+	case r.RulesErr != nil:
+		return []string{"", styleYellow.Render("  Rules not checked: " + r.RulesErr.Error())}
+	case r.RulesFrom == "":
+		return []string{"", styleDim.Render("  No " + rules.File + " in this repo. Add one to flag changes agents shouldn't make;"),
+			styleDim.Render("  `tracelet rules` checks it.")}
+	case len(r.Rules) == 0:
+		return []string{"", styleDim.Render("  No rules broken.")}
+	}
+	top, end := window(m.cur[tabRules], len(r.Rules), m.bodyHeight())
+	var out []string
+	for i := top; i < end; i++ {
+		f := r.Rules[i]
+		why := f.Rule
+		if f.Message != "" {
+			why += ": " + f.Message
+		}
+		if i == m.cur[tabRules] {
+			out = append(out, styleSelected.Render(fmt.Sprintf("▸ ! %s  %s ", f, why)))
+			continue
+		}
+		out = append(out, fmt.Sprintf("  %s %s  %s", ruleMark, f, styleDim.Render(why)))
+	}
+	return out
 }
 
 func rowText(row report.Row) string {
