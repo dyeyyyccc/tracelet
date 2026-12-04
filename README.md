@@ -14,6 +14,8 @@ tracelet ls                                  # list sessions in this repo
 tracelet show                                # files, loops + timeline of the latest session
 tracelet show -v                             # ... including reads, searches, other tools
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
+tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
+tracelet tui                                 # browse sessions, timelines and diffs
 ```
 
 ```
@@ -66,6 +68,41 @@ all of them and marks the steps involved with `↻`.
 
 Checks run when you view a session, so improvements to the detectors apply to
 old sessions too.
+
+## Interactive TUI
+
+`tracelet tui` opens a full-screen browser over the same data:
+
+```
+ tracelet   Session #3 · fix expired token                                   ✗ 1
+  claude-code (<model>) · 3m32s · 1 file +4 -1 · 1.4k output tokens · $0.37
+  ↻ 2 possible loops · `go test ./...`: failed 3 times (exit 1) and never passed
+
+  Timeline (8)   Files (1)   Loops (2)
+
+      +0:00  prompt    “fix the expired-token bug in login.go”
+▸↻    +0:24  modified  login.go       +4 -1
+ ↻    +0:51  ran       go test ./...  ✗ exit 1 · 4.1s
+ ...
+ ↑↓ move · enter diff/details · d full diff · v all tools: off · tab switch · esc back
+```
+
+- **Sessions list:** every session in the repo, newest first (`a` toggles all
+  repos). It refreshes every 2 seconds, so a session recorded in another
+  terminal shows up while you watch.
+- **Timeline:** press `enter` on a file step to see just that step's diff, or
+  on a prompt or command to see it in full with its exit code and duration.
+  `v` also shows reads, searches and other tool calls.
+- **Files:** the whole session's diff for one file.
+- **Loops:** `enter` jumps to the first timeline step involved in a finding.
+- `d` opens the full session diff from anywhere in a session. Diffs scroll
+  with `↑↓`, `pgup`/`pgdn`, `g`/`G`. `esc` goes back and `q` quits.
+
+`tracelet tui 3` opens session 3 directly. Outside a git repo, use
+`tracelet tui --all`.
+
+The step diffs come from the timeline's git blobs, so `tracelet diff 3 --step 2`
+prints the same thing without the TUI.
 
 ## Install
 
@@ -159,7 +196,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Parse agent transcripts (Claude Code, plus an open events format)
 - [ ] Readers for Codex CLI and Aider transcripts
 - [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
-- [ ] Interactive TUI (Bubble Tea)
+- [x] Interactive TUI (Bubble Tea)
 - [ ] `tracelet view`: local web UI in TypeScript
 - [ ] Releases via GoReleaser and Homebrew
 
@@ -174,11 +211,14 @@ Layout:
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff, rescan)
+cmd/                        cobra commands (run, ls, show, diff, rescan, tui)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline
 internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
 internal/store/             SQLite persistence (pure Go, no cgo)
+internal/report/            loads a session and builds its timeline, loops and diffs
+internal/tui/               interactive browser (Bubble Tea)
+internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```

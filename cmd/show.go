@@ -3,14 +3,12 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/dyeyyyccc/tracelet/internal/loops"
-	"github.com/dyeyyyccc/tracelet/internal/store"
+	"github.com/dyeyyyccc/tracelet/internal/format"
+	"github.com/dyeyyyccc/tracelet/internal/report"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
 )
 
@@ -30,32 +28,18 @@ func newShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			files, err := st.Files(s.ID)
+			r, err := report.Load(st, s)
 			if err != nil {
 				return err
 			}
-			events, err := st.Events(s.ID)
-			if err != nil {
-				return err
-			}
-			ts, err := st.Transcripts(s.ID)
-			if err != nil {
-				return err
-			}
-			actions, err := st.Actions(s.ID)
-			if err != nil {
-				return err
-			}
-			res, loopErr := detectLoops(s, events, actions)
-
-			printHeader(s, ts)
-			printFiles(files, events)
-			printLoops(res, loopErr)
+			printHeader(r)
+			printFiles(r)
+			printLoops(r)
 			if !noTimeline {
-				printTimeline(s, events, actions, res, verbose)
+				printTimeline(r, verbose)
 			}
 			if s.EndedAt != nil {
-				fmt.Fprintf(os.Stderr, "\nFull diff: tracelet diff %d\n", s.ID)
+				fmt.Fprintf(os.Stderr, "\nFull diff: tracelet diff %d   ·   one step: tracelet diff %d --step N   ·   browse: tracelet tui\n", s.ID, s.ID)
 			}
 			return nil
 		},
@@ -65,7 +49,8 @@ func newShowCmd() *cobra.Command {
 	return c
 }
 
-func printHeader(s *store.Session, ts []store.Transcript) {
+func printHeader(r *report.Report) {
+	s := r.Session
 	title := fmt.Sprintf("Session #%d", s.ID)
 	if s.Label != "" {
 		title += "  " + s.Label
@@ -77,35 +62,18 @@ func printHeader(s *store.Session, ts []store.Transcript) {
 	fmt.Printf("  duration  %s\n", formatDuration(s.Duration()))
 	fmt.Printf("  exit      %s\n", exitLabel(s, true))
 	fmt.Printf("  changes   %s\n", changeSummary(s))
-	if len(ts) == 0 {
+	if len(r.Transcripts) == 0 {
 		return
 	}
-
-	agents, models := map[string]bool{}, map[string]bool{}
-	var agentList, modelList []string
-	var usage transcript.Usage
-	for _, t := range ts {
-		if !agents[t.Agent] {
-			agents[t.Agent] = true
-			agentList = append(agentList, t.Agent)
-		}
-		for _, m := range t.Models {
-			if !models[m] {
-				models[m] = true
-				modelList = append(modelList, m)
-			}
-		}
-		usage.Add(transcript.Usage{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite})
-	}
-	agent := strings.Join(agentList, ", ")
-	if len(modelList) > 0 {
-		sort.Strings(modelList)
-		agent += " (" + strings.Join(modelList, ", ") + ")"
+	sum := r.Summary()
+	agent := strings.Join(sum.Agents, ", ")
+	if len(sum.Models) > 0 {
+		agent += " (" + strings.Join(sum.Models, ", ") + ")"
 	}
 	fmt.Printf("  agent     %s\n", agent)
-	if usage.Total() > 0 {
+	if u := sum.Usage; u.Total() > 0 {
 		fmt.Printf("  tokens    %s output · %s input · %s cache read · %s cache write\n",
-			formatTokens(usage.Output), formatTokens(usage.Input), formatTokens(usage.CacheRead), formatTokens(usage.CacheWrite))
+			formatTokens(u.Output), formatTokens(u.Input), formatTokens(u.CacheRead), formatTokens(u.CacheWrite))
 	}
 	if s.CostUSD != nil {
 		fmt.Printf("  cost      %s %s\n", formatCost(*s.CostUSD), dim("(as reported by the agent)"))
@@ -115,20 +83,17 @@ func printHeader(s *store.Session, ts []store.Transcript) {
 // printFiles lists the net changes, with how many times each file was
 // written when there is a timeline. A file edited over and over is often
 // where an agent got stuck.
-func printFiles(files []store.File, events []store.Event) {
-	if len(files) == 0 {
+func printFiles(r *report.Report) {
+	if len(r.Files) == 0 {
 		return
 	}
-	edits := map[string]int{}
-	for _, e := range events {
-		edits[e.Path]++
-	}
+	edits := r.EditCounts()
 	width := 0
-	for _, f := range files {
+	for _, f := range r.Files {
 		width = max(width, len(f.Path))
 	}
 	fmt.Println()
-	for _, f := range files {
+	for _, f := range r.Files {
 		line := fmt.Sprintf("  %s  %-*s  %s", statusLabel(f.Status), width, f.Path, lineStat(f.Insertions, f.Deletions))
 		if n := edits[f.Path]; n > 1 {
 			line += dim(fmt.Sprintf("   %d edits", n))
@@ -137,134 +102,81 @@ func printFiles(files []store.File, events []store.Event) {
 	}
 }
 
-func printLoops(res loops.Result, err error) {
-	if err != nil {
-		fmt.Printf("\n%s\n", dim(err.Error()))
+func printLoops(r *report.Report) {
+	if r.LoopErr != nil {
+		fmt.Printf("\n%s\n", dim(r.LoopErr.Error()))
 		return
 	}
-	if len(res.Findings) > 0 {
+	if len(r.Loops.Findings) > 0 {
 		fmt.Printf("\n%s\n", bold("Possible loops"))
-		for _, g := range res.Groups() {
+		for _, g := range r.Loops.Groups() {
 			fmt.Printf("  %s %s\n", severityMark(g.Severity), g.Subject)
 			for _, f := range g.Findings {
 				fmt.Printf("      %s\n", f.Message)
 			}
 		}
 	}
-	if res.Incomplete {
+	if r.Loops.Incomplete {
 		fmt.Println(dim("  (some checks skipped: earlier file contents are no longer in the repo)"))
 	}
 }
 
-// row is one line of the merged timeline.
-type row struct {
-	at    time.Time
-	mark  loops.Severity // 0 = not part of a finding
-	label string         // already padded and colored
-	text  string
-	note  string // shown after the text: line counts, exit status
-}
-
 const maxTextWidth = 72
 
-func printTimeline(s *store.Session, events []store.Event, actions []store.Action, res loops.Result, verbose bool) {
-	stepMarks, actionMarks := map[int]loops.Severity{}, map[int]loops.Severity{}
-	for _, f := range res.Findings {
-		for _, seq := range f.Steps {
-			stepMarks[seq] = max(stepMarks[seq], f.Severity)
-		}
-		for _, seq := range f.Actions {
-			actionMarks[seq] = max(actionMarks[seq], f.Severity)
-		}
-	}
-
-	var rows []row
-	for _, a := range actions {
-		r := row{at: a.At, mark: actionMarks[a.Seq], text: a.Summary}
-		switch a.Kind {
-		case transcript.Prompt:
-			r.label, r.text = cyan("prompt  "), "“"+a.Summary+"”"
-		case transcript.Command:
-			r.label, r.note = "ran     ", commandResult(a)
-		case transcript.Edit:
-			// The watcher already shows real file changes; the agent's own
-			// edit calls are only worth showing without them.
-			if len(events) > 0 && !verbose {
-				continue
-			}
-			r.label = dim("edit    ")
-		default:
-			if !verbose {
-				continue
-			}
-			r.label = dim(fmt.Sprintf("%-8s", a.Kind))
-		}
-		rows = append(rows, r)
-	}
-	nActions := len(rows)
-	for _, e := range events {
-		rows = append(rows, row{at: e.At, mark: stepMarks[e.Seq], label: kindLabel(e.Kind),
-			text: e.Path, note: lineStat(e.Insertions, e.Deletions)})
-	}
+func printTimeline(r *report.Report, verbose bool) {
+	rows := r.Timeline(verbose)
 	if len(rows) == 0 {
 		return
 	}
-	// Merge by time; at the same instant the agent's action comes before the
-	// file change it caused.
-	sort.SliceStable(rows, func(i, j int) bool {
-		if !rows[i].at.Equal(rows[j].at) {
-			return rows[i].at.Before(rows[j].at)
-		}
-		return i < nActions && j >= nActions
-	})
-
+	texts := make([]string, len(rows))
 	width := 0
-	for i := range rows {
-		rows[i].text = truncate(rows[i].text, maxTextWidth)
-		width = max(width, runeLen(rows[i].text))
+	for i, row := range rows {
+		texts[i] = rowText(row)
+		width = max(width, runeLen(texts[i]))
 	}
+	s := r.Session
 	fmt.Printf("\n%s\n", bold("Timeline"))
-	for _, r := range rows {
+	for i, row := range rows {
 		mark := " "
-		if r.mark > 0 {
-			mark = severityMark(r.mark)
+		if row.Mark > 0 {
+			mark = severityMark(row.Mark)
 		}
 		line := fmt.Sprintf("%s %s  %s  %s", mark,
-			dim(fmt.Sprintf("%8s", offset(r.at.Sub(s.StartedAt), s.Duration()))), r.label, r.text)
-		if r.note != "" {
-			line += strings.Repeat(" ", width-runeLen(r.text)) + "  " + r.note
+			dim(fmt.Sprintf("%8s", format.Offset(row.At.Sub(s.StartedAt), s.Duration()))), rowLabel(row), texts[i])
+		if note := rowNote(row); note != "" {
+			line += strings.Repeat(" ", width-runeLen(texts[i])) + "  " + note
 		}
 		fmt.Println(line)
 	}
 }
 
-func commandResult(a store.Action) string {
-	var out string
-	switch {
-	case a.ExitCode != nil && *a.ExitCode == 0 && !a.Failed:
-		out = green("✓")
-	case a.ExitCode != nil:
-		out = red(fmt.Sprintf("✗ exit %d", *a.ExitCode))
-	case a.Failed:
-		out = red("✗ failed")
+func rowText(row report.Row) string {
+	t := truncate(row.Text, maxTextWidth)
+	if row.Kind == transcript.Prompt {
+		t = "“" + truncate(row.Text, maxTextWidth-2) + "”"
 	}
-	if a.Duration >= time.Second {
-		out += dim(" · " + formatDuration(a.Duration))
-	}
-	return out
+	return t
 }
 
-// offset formats time since the session started. Short sessions get tenths
-// of a second; longer ones get m:ss so the column stays narrow.
-func offset(d, total time.Duration) string {
-	if d < 0 {
-		d = 0
+func rowLabel(row report.Row) string {
+	switch {
+	case row.IsFile():
+		return kindLabel(row.Kind)
+	case row.Kind == transcript.Prompt:
+		return cyan("prompt  ")
+	case row.Kind == transcript.Command:
+		return "ran     "
+	default:
+		return dim(fmt.Sprintf("%-8s", row.Kind))
 	}
-	if total < time.Minute {
-		return fmt.Sprintf("+%.1fs", d.Seconds())
+}
+
+func rowNote(row report.Row) string {
+	switch {
+	case row.IsFile():
+		return lineStat(row.Event.Insertions, row.Event.Deletions)
+	case row.Kind == transcript.Command:
+		return commandResult(row.Action.ExitCode, row.Action.Failed, row.Action.Duration)
 	}
-	if d < time.Hour {
-		return fmt.Sprintf("+%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
-	}
-	return fmt.Sprintf("+%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
+	return ""
 }

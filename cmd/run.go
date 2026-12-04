@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dyeyyyccc/tracelet/internal/report"
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
@@ -158,7 +159,7 @@ func runSession(label string, watchFiles bool, argv []string) error {
 		return err
 	}
 
-	res, err := detectLoops(sess, events, actions)
+	res, err := report.DetectLoops(sess, events, actions)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tracelet: warning: %v\n", err)
 	}
