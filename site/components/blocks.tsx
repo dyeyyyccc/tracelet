@@ -1,11 +1,17 @@
 // The smaller Doop components of the landing page (Button, Step,
 // PatternRow) and two page patterns, Fact and Terminal.
 
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 /** Doop component Button: the page's call to action. */
 export function Button({ href, children }: { href: string; children: ReactNode }) {
-  return (
+  // Site paths go through Link, which adds the base path GitHub Pages serves under.
+  return href.startsWith('/') ? (
+    <Link className="btn" href={href}>
+      {children}
+    </Link>
+  ) : (
     <a className="btn" href={href}>
       {children}
     </a>

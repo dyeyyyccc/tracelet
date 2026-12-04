@@ -1,14 +1,15 @@
-# Builds the landing page in site/ (Next.js, exported as static files) and
-# publishes it to GitHub Pages.
+# Builds the website in site/ (Next.js, exported as static files): the landing
+# page and the docs, which are built from README.md. Publishes it to GitHub Pages.
 # One-time setup: Settings → Pages → Source: GitHub Actions.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
+    # The docs pages are built from README.md.
+    paths: [site/**, README.md, .github/workflows/pages.yml]
   pull_request:
-    paths: [site/**, .github/workflows/pages.yml]
+    paths: [site/**, README.md, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

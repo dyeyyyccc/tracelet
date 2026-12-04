@@ -241,7 +241,7 @@ function Footer() {
         <h2 className="h2">Next time the agent says “done”, check what it did.</h2>
         <div className="actions">
           <Command command={installCommand} />
-          <Button href={`${repoUrl}#readme`}>Read the docs</Button>
+          <Button href="/docs/">Read the docs</Button>
         </div>
         <div className="base">
           <span>tracelet · see what your coding agent actually did</span>
