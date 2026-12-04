@@ -31,8 +31,10 @@ const kinds: Record<string, string> = { bash: 'shell', sh: 'shell', shell: 'shel
 
 /** A code block: the language over the code, with a copy button. */
 export function CodeBlock({ code, lang, label }: { code: string; lang?: string; label?: string }) {
+  // Output wraps; commands and config scroll instead, since a wrapped line
+  // would read as two.
   return (
-    <div className="codeblock">
+    <div className="codeblock" data-wrap={!lang}>
       <div className="cb-bar">
         <span>{label ?? (lang ? (kinds[lang] ?? lang) : code.startsWith('$ ') ? 'terminal' : 'text')}</span>
         <CopyButton text={code} label="Copy code" />
@@ -80,7 +82,7 @@ export function DocsShell({ slug, title, group, toc, editUrl, source, children }
   return (
     <>
       <SiteNav current="docs" />
-      <div className="docs-page">
+      <div className="docs-page" data-toc={toc.length > 0}>
         <aside className="docs-side" aria-label="Docs">
           {nav}
         </aside>
@@ -105,7 +107,7 @@ export function DocsShell({ slug, title, group, toc, editUrl, source, children }
             {next ? <Pager slug={next.slug} title={next.title} dir="next" /> : <span />}
           </nav>
         </main>
-        <Toc title={title} entries={toc} />
+        {toc.length > 0 && <Toc title={title} entries={toc} />}
       </div>
     </>
   );
