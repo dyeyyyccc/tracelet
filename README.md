@@ -424,3 +424,7 @@ site/                       the landing page (Next.js), published to GitHub Page
 internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
