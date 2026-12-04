@@ -138,7 +138,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.SetWidth(msg.Width)
+		m.vp.SetWidth(max(1, msg.Width-1)) // fit() keeps the last column free
 		m.vp.SetHeight(max(1, msg.Height-diffChrome))
 		return m, nil
 

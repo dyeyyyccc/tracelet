@@ -203,6 +203,9 @@ func TestBrowseSessionAndStepDiff(t *testing.T) {
 	}
 	d.key("enter")
 	d.expect("step 1 · modified a.go", "--- a/a.go", "+++ b/a.go", "-two", "+TWO")
+	if strings.Contains(d.screen(), "…") {
+		t.Fatalf("diff lines should not be truncated:\n%s", d.screen())
+	}
 
 	d.key("esc")
 	d.expect("Timeline (4)")
