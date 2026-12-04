@@ -24,14 +24,15 @@ func green(s string) string  { return paint("32", s) }
 func red(s string) string    { return paint("31", s) }
 func yellow(s string) string { return paint("33", s) }
 
+// statusLabel turns a git status letter into the same words the timeline uses.
 func statusLabel(status string) string {
 	switch status {
 	case "A":
-		return green("added   ")
+		return kindLabel("created")
 	case "D":
-		return red("deleted ")
+		return kindLabel("deleted")
 	case "M":
-		return yellow("modified")
+		return kindLabel("modified")
 	default:
 		return fmt.Sprintf("%-8s", status)
 	}
@@ -104,4 +105,33 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+func dim(s string) string { return paint("2", s) }
+
+func kindLabel(kind string) string {
+	switch kind {
+	case "created":
+		return green("created ")
+	case "deleted":
+		return red("deleted ")
+	case "modified":
+		return yellow("modified")
+	default:
+		return fmt.Sprintf("%-8s", kind)
+	}
+}
+
+func lineStat(ins, del int) string {
+	if ins < 0 {
+		return dim("binary")
+	}
+	return green(fmt.Sprintf("+%d", ins)) + " " + red(fmt.Sprintf("-%d", del))
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

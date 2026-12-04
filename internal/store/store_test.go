@@ -42,7 +42,12 @@ func TestSessionLifecycle(t *testing.T) {
 		{Path: "b.go", Status: "M", Insertions: 5, Deletions: 2},
 		{Path: "a.png", Status: "A", Insertions: -1, Deletions: -1},
 	}
-	if err := st.Finish(sess, files); err != nil {
+	events := []Event{
+		{At: start.Add(time.Second), Path: "b.go", Kind: "modified", Insertions: 3, Deletions: 1, Blob: "b1"},
+		{At: start.Add(2 * time.Second), Path: "b.go", Kind: "modified", Insertions: 2, Deletions: 1, Blob: "b2"},
+		{At: start.Add(3 * time.Second), Path: "a.png", Kind: "created", Insertions: -1, Deletions: -1, Blob: "p1"},
+	}
+	if err := st.Finish(sess, files, events); err != nil {
 		t.Fatal(err)
 	}
 
@@ -66,6 +71,21 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 	if len(gotFiles) != 2 || gotFiles[0].Path != "a.png" {
 		t.Errorf("files should be sorted by path: %+v", gotFiles)
+	}
+
+	gotEvents, err := st.Events(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotEvents) != 3 {
+		t.Fatalf("want 3 events, got %d", len(gotEvents))
+	}
+	for i, e := range gotEvents {
+		want := events[i]
+		want.Seq = i + 1
+		if e != want {
+			t.Errorf("event %d: got %+v, want %+v", i, e, want)
+		}
 	}
 }
 

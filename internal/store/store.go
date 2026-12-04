@@ -50,6 +50,17 @@ type File struct {
 	Deletions  int // -1 for binary
 }
 
+// Event is one step in a session's file-change timeline.
+type Event struct {
+	Seq        int
+	At         time.Time
+	Path       string
+	Kind       string // created, modified, deleted
+	Insertions int    // -1 for binary
+	Deletions  int    // -1 for binary
+	Blob       string // git blob after the change; "" when deleted
+}
+
 // Store wraps the SQLite database.
 type Store struct{ db *sql.DB }
 
@@ -78,6 +89,18 @@ CREATE TABLE IF NOT EXISTS files (
 	insertions INTEGER NOT NULL,
 	deletions  INTEGER NOT NULL,
 	PRIMARY KEY (session_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+	session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	seq        INTEGER NOT NULL,
+	at         INTEGER NOT NULL,          -- unix ms
+	path       TEXT    NOT NULL,
+	kind       TEXT    NOT NULL,
+	insertions INTEGER NOT NULL,
+	deletions  INTEGER NOT NULL,
+	blob       TEXT    NOT NULL DEFAULT '',
+	PRIMARY KEY (session_id, seq)
 );
 `
 
@@ -135,8 +158,9 @@ func (s *Store) Start(sess *Session) error {
 	return err
 }
 
-// Finish records the outcome of a session and the files it changed.
-func (s *Store) Finish(sess *Session, files []File) error {
+// Finish records the outcome of a session, the files it changed and its
+// file-change timeline (events may be nil if watching was disabled).
+func (s *Store) Finish(sess *Session, files []File, events []Event) error {
 	if sess.EndedAt == nil || sess.ExitCode == nil {
 		return errors.New("finish: EndedAt and ExitCode must be set")
 	}
@@ -157,6 +181,15 @@ func (s *Store) Finish(sess *Session, files []File) error {
 		if _, err := tx.Exec(
 			`INSERT OR REPLACE INTO files (session_id, path, status, insertions, deletions) VALUES (?, ?, ?, ?, ?)`,
 			sess.ID, f.Path, f.Status, f.Insertions, f.Deletions,
+		); err != nil {
+			return err
+		}
+	}
+	for i, e := range events {
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO events (session_id, seq, at, path, kind, insertions, deletions, blob)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			sess.ID, i+1, e.At.UnixMilli(), e.Path, e.Kind, e.Insertions, e.Deletions, e.Blob,
 		); err != nil {
 			return err
 		}
@@ -235,6 +268,28 @@ func (s *Store) Files(sessionID int64) ([]File, error) {
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// Events returns a session's file-change timeline in order.
+func (s *Store) Events(sessionID int64) ([]Event, error) {
+	rows, err := s.db.Query(
+		`SELECT seq, at, path, kind, insertions, deletions, blob FROM events WHERE session_id = ? ORDER BY seq`,
+		sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var atMs int64
+		if err := rows.Scan(&e.Seq, &atMs, &e.Path, &e.Kind, &e.Insertions, &e.Deletions, &e.Blob); err != nil {
+			return nil, err
+		}
+		e.At = time.UnixMilli(atMs)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

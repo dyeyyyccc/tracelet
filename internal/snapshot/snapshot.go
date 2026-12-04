@@ -8,14 +8,14 @@
 package snapshot
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/dyeyyyccc/tracelet/internal/gitx"
 )
 
 // ErrNotRepo is returned when the directory is not inside a git work tree.
@@ -181,20 +181,6 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// git runs a git command in dir and returns its stdout.
 func git(dir string, env []string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("git %s: %s", args[0], msg)
-	}
-	return stdout.String(), nil
+	return gitx.Run(dir, env, nil, args...)
 }

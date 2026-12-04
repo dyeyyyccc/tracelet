@@ -13,10 +13,12 @@ import (
 
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
+	"github.com/dyeyyyccc/tracelet/internal/watch"
 )
 
 func newRunCmd() *cobra.Command {
 	var label string
+	var noWatch bool
 	c := &cobra.Command{
 		Use:   "run [flags] -- <command> [args...]",
 		Short: "Run a command (usually a coding agent) and record what it changed",
@@ -24,17 +26,18 @@ func newRunCmd() *cobra.Command {
   tracelet run -l "fix login bug" -- aider --model sonnet`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSession(label, args)
+			return runSession(label, !noWatch, args)
 		},
 	}
 	// Everything after the first positional argument belongs to the wrapped
 	// command, so `tracelet run aider --yes` doesn't treat --yes as ours.
 	c.Flags().SetInterspersed(false)
 	c.Flags().StringVarP(&label, "label", "l", "", "short description of the task")
+	c.Flags().BoolVar(&noWatch, "no-watch", false, "don't record a file-change timeline (only the before/after diff)")
 	return c
 }
 
-func runSession(label string, argv []string) error {
+func runSession(label string, watchFiles bool, argv []string) error {
 	repo, err := currentRepo()
 	if err != nil {
 		return err
@@ -53,21 +56,53 @@ func runSession(label string, argv []string) error {
 	if err != nil {
 		return fmt.Errorf("snapshot before: %w", err)
 	}
+
+	// The timeline is best-effort: if the watcher can't start (e.g. the OS
+	// watch limit is too low for a huge repo), still record the session.
+	var rec *watch.Recorder
+	if watchFiles {
+		if rec, err = watch.Start(repo, before, watch.Options{}); err != nil {
+			fmt.Fprintf(os.Stderr, "tracelet: timeline disabled: %v\n", err)
+			rec = nil
+		}
+	}
+
+	// StartedAt is taken after setup so durations and timeline offsets
+	// measure the agent, not tracelet.
 	sess := &store.Session{
 		Repo: repo, Cwd: cwd, Command: argv, Label: label,
 		StartedAt: time.Now(), BeforeSHA: before,
 	}
 	if err := st.Start(sess); err != nil {
+		if rec != nil {
+			rec.Stop()
+		}
 		return err
 	}
 	if err := snapshot.Pin(repo, fmt.Sprintf("refs/tracelet/%d/before", sess.ID), before); err != nil {
+		if rec != nil {
+			rec.Stop()
+		}
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 
 	code := runChild(argv)
-
 	end := time.Now()
+
+	var events []store.Event
+	if rec != nil {
+		watched, warnings := rec.Stop()
+		for _, w := range warnings {
+			fmt.Fprintf(os.Stderr, "tracelet: warning: %s\n", w)
+		}
+		events = make([]store.Event, len(watched))
+		for i, e := range watched {
+			events[i] = store.Event{At: e.At, Path: e.Path, Kind: string(e.Kind),
+				Insertions: e.Insertions, Deletions: e.Deletions, Blob: e.Blob}
+		}
+	}
+
 	sess.EndedAt, sess.ExitCode = &end, &code
 	after, err := snapshot.Take(repo, fmt.Sprintf("tracelet: after session %d", sess.ID))
 	if err != nil {
@@ -85,12 +120,16 @@ func runSession(label string, argv []string) error {
 	for i, c := range changes {
 		files[i] = store.File{Path: c.Path, Status: c.Status, Insertions: c.Insertions, Deletions: c.Deletions}
 	}
-	if err := st.Finish(sess, files); err != nil {
+	if err := st.Finish(sess, files, events); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s · exit %d   (tracelet show %d)\n",
-		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), code, sess.ID)
+	steps := ""
+	if rec != nil {
+		steps = fmt.Sprintf(" · %d %s", len(events), plural(len(events), "step", "steps"))
+	}
+	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s%s · exit %d   (tracelet show %d)\n",
+		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), steps, code, sess.ID)
 	if code != 0 {
 		return &ExitError{Code: code}
 	}
