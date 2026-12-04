@@ -8,7 +8,7 @@ agent's transcript for prompts, commands, tokens and cost, flags the spots
 where it looks stuck in a loop, and snapshots your repo before and after.
 It's a single Go binary with no account, server or cloud.
 
-**Website:** https://dyeyyyccc.github.io/tracelet/
+**Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/
 
 ```bash
 tracelet run -l "fix login bug" -- claude   # record a session
@@ -288,7 +288,8 @@ tracelet exits with the wrapped command's exit code, so it's safe in scripts.
 ### Limits of the timeline
 
 - It shows *file* changes. Prompts, commands and tokens come from the agent's
-  transcript when tracelet can read it (see above), not from the watcher.
+  transcript when tracelet can read it (see [Transcripts](#transcripts)), not
+  from the watcher.
 - On Linux each watched directory uses one inotify watch. Very large repos may
   need a higher `fs.inotify.max_user_watches`. On macOS the watcher holds a
   file descriptor per watched file. If the watcher can't start, tracelet warns
@@ -403,6 +404,14 @@ real project.
 make site-dev     # http://localhost:3000
 make site         # npm ci, typecheck, static export into site/out
 ```
+
+The docs pages on the site are this README, split at its `##` headings when
+the site is built, so edit the README rather than the site. `site/lib/docs.ts`
+maps each section to a page and sidebar group; a new section shows up on its
+own under "More". Links to `#anchors` keep working across pages. The command
+reference is generated from the CLI into `site/content/commands.json`: after
+changing a command, a flag or its help text, run `make docs-ref` (a test fails
+until you do).
 
 Layout:
 

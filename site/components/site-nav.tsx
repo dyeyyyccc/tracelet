@@ -1,17 +1,45 @@
+import Link from 'next/link';
 import { repoUrl } from '@/lib/links';
 
-/** Doop component SiteNav: wordmark, section links, GitHub link. */
-export function SiteNav() {
+const sections = [
+  ['how', 'How it works'],
+  ['loops', 'Loops'],
+  ['rules', 'Rules'],
+  ['alerts', 'Alerts'],
+] as const;
+
+/**
+ * Doop component SiteNav: wordmark, landing sections, Docs, GitHub.
+ * On docs pages (current="docs") the section links lead back to the landing page.
+ */
+export function SiteNav({ current = 'home' }: { current?: 'home' | 'docs' }) {
+  const home = current === 'home';
   return (
-    <header className="snav">
-      <a className="brand" href="#top" id="top">
-        tracelet
-      </a>
-      <nav aria-label="Sections">
-        <a href="#how">How it works</a>
-        <a href="#loops">Loops</a>
-        <a href="#rules">Rules</a>
-        <a href="#alerts">Alerts</a>
+    <header className="snav" data-current={current}>
+      {home ? (
+        <a className="brand" href="#top" id="top">
+          tracelet
+        </a>
+      ) : (
+        <Link className="brand" href="/" id="top">
+          tracelet
+        </Link>
+      )}
+      <nav aria-label="Site">
+        {sections.map(([id, label]) =>
+          home ? (
+            <a key={id} href={`#${id}`}>
+              {label}
+            </a>
+          ) : (
+            <Link key={id} href={`/#${id}`}>
+              {label}
+            </Link>
+          ),
+        )}
+        <Link className="docs" href="/docs/" aria-current={home ? undefined : 'page'}>
+          Docs
+        </Link>
       </nav>
       <a className="gh" href={repoUrl}>
         <GitHubMark />

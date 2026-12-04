@@ -1,0 +1,174 @@
+[
+  {
+    "path": "tracelet diff",
+    "usage": "tracelet diff [session-id] [-- paths...] [flags]",
+    "short": "Show what a session changed, or one step of it (default: latest)",
+    "example": "tracelet diff\ntracelet diff 12\ntracelet diff 12 -- internal/auth\ntracelet diff 12 --step 3      # just the change recorded at step 3",
+    "flags": [
+      {
+        "name": "step",
+        "type": "int",
+        "usage": "show only the file change at this timeline step (see `tracelet show`)"
+      }
+    ]
+  },
+  {
+    "path": "tracelet hook",
+    "usage": "tracelet hook",
+    "short": "Claude Code hook: tell the agent about loops and broken rules",
+    "long": "Run by Claude Code as a hook, not by hand. During `tracelet run`, it passes\nnew alerts (possible loops, broken repo rules) to the agent as context, so\nthe agent can change course on its own. Outside a tracelet session it does\nnothing.\n\nSet it up once with `tracelet hook install`."
+  },
+  {
+    "path": "tracelet hook install",
+    "usage": "tracelet hook install [flags]",
+    "short": "Register the hook with Claude Code (default: this repo, just for you)",
+    "long": "Adds `tracelet hook` to Claude Code's settings. By default it goes in\n.claude/settings.local.json in this repo, which is personal and not shared;\n--project uses .claude/settings.json (shared with the team), --user uses\n~/.claude/settings.json (every repo).",
+    "flags": [
+      {
+        "name": "project",
+        "type": "bool",
+        "usage": "use .claude/settings.json (shared with the team)"
+      },
+      {
+        "name": "user",
+        "type": "bool",
+        "usage": "use ~/.claude/settings.json (every repo)"
+      }
+    ]
+  },
+  {
+    "path": "tracelet hook uninstall",
+    "usage": "tracelet hook uninstall [flags]",
+    "short": "Remove the hook from Claude Code's settings",
+    "flags": [
+      {
+        "name": "project",
+        "type": "bool",
+        "usage": "use .claude/settings.json (shared with the team)"
+      },
+      {
+        "name": "user",
+        "type": "bool",
+        "usage": "use ~/.claude/settings.json (every repo)"
+      }
+    ]
+  },
+  {
+    "path": "tracelet ls",
+    "usage": "tracelet ls [flags]",
+    "short": "List recorded sessions in this repo",
+    "aliases": [
+      "list"
+    ],
+    "flags": [
+      {
+        "name": "all",
+        "shorthand": "a",
+        "type": "bool",
+        "usage": "list sessions from every repo"
+      },
+      {
+        "name": "limit",
+        "shorthand": "n",
+        "type": "int",
+        "default": "20",
+        "usage": "maximum number of sessions to show"
+      }
+    ]
+  },
+  {
+    "path": "tracelet rescan",
+    "usage": "tracelet rescan [session-id]",
+    "short": "Look for agent transcripts again for a session (default: latest)",
+    "long": "Re-reads Claude Code transcripts for a session's time window and replaces what\nwas saved before. Useful for sessions recorded with an older tracelet, or when\na transcript was written after the session ended. Events reported through\n$TRACELET_EVENTS are kept."
+  },
+  {
+    "path": "tracelet rules",
+    "usage": "tracelet rules",
+    "short": "Check and list this repo's rules (.tracelet.yml)",
+    "long": "Repo rules flag changes an agent shouldn't make, such as lowering a test\nthreshold or editing fixtures. They live in .tracelet.yml at the repo root and\nare checked by run, show and tui. This command validates the file and\nlists its rules."
+  },
+  {
+    "path": "tracelet run",
+    "usage": "tracelet run [flags] -- \u003ccommand\u003e [args...]",
+    "short": "Run a command (usually a coding agent) and record what it changed",
+    "example": "tracelet run -- claude\ntracelet run -l \"fix login bug\" -- aider --yes",
+    "flags": [
+      {
+        "name": "alerts",
+        "type": "string",
+        "default": "auto",
+        "usage": "where to report loops and broken rules while the agent runs: auto (desktop notification if available, else stderr), stderr, notify, or off; combine with commas"
+      },
+      {
+        "name": "label",
+        "shorthand": "l",
+        "type": "string",
+        "usage": "short description of the task"
+      },
+      {
+        "name": "no-watch",
+        "type": "bool",
+        "usage": "don't record a file-change timeline (only the before/after diff)"
+      }
+    ]
+  },
+  {
+    "path": "tracelet show",
+    "usage": "tracelet show [session-id] [flags]",
+    "short": "Show a session's files, broken rules, loops and timeline (default: latest)",
+    "flags": [
+      {
+        "name": "no-timeline",
+        "type": "bool",
+        "usage": "only show the summary, files, rules and loops"
+      },
+      {
+        "name": "verbose",
+        "shorthand": "v",
+        "type": "bool",
+        "usage": "include file reads, searches and other tool calls in the timeline"
+      }
+    ]
+  },
+  {
+    "path": "tracelet tui",
+    "usage": "tracelet tui [session-id] [flags]",
+    "short": "Browse sessions interactively",
+    "long": "Browse recorded sessions, walk a session's timeline, and open the diff of\nany step. The session list refreshes while it is open, so sessions recorded\nin another terminal appear on their own.",
+    "flags": [
+      {
+        "name": "all",
+        "shorthand": "a",
+        "type": "bool",
+        "usage": "browse sessions from every repo"
+      }
+    ]
+  },
+  {
+    "path": "tracelet view",
+    "usage": "tracelet view [session-id] [flags]",
+    "short": "Browse sessions in a local web UI",
+    "long": "Start a web UI on localhost for browsing sessions, timelines, loops, rules\nand diffs. It only listens on 127.0.0.1 and stops with Ctrl+C.",
+    "flags": [
+      {
+        "name": "all",
+        "shorthand": "a",
+        "type": "bool",
+        "usage": "browse sessions from every repo"
+      },
+      {
+        "name": "no-open",
+        "type": "bool",
+        "usage": "don't open a browser"
+      },
+      {
+        "name": "port",
+        "shorthand": "p",
+        "type": "int",
+        "default": "4317",
+        "usage": "port to listen on (0 picks a free one)"
+      }
+    ]
+  }
+]
