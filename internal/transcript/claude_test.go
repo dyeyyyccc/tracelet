@@ -269,8 +269,79 @@ func TestClaudeCodeFindAndCollect(t *testing.T) {
 	if len(ts) != 2 {
 		t.Fatalf("want main + subagent transcripts, got %d", len(ts))
 	}
-	if ts[1].Actions[0].Subagent != "subagent" || ts[1].Actions[0].Path != "a.go" {
+	if ts[1].Actions[0].Subagent != "agent-1" || ts[1].Actions[0].Path != "a.go" {
 		t.Errorf("subagent file action = %+v", ts[1].Actions[0])
+	}
+}
+
+func TestClaudeCodeSymlinkRepoPath(t *testing.T) {
+	base := t.TempDir()
+	realRepo := filepath.Join(base, "real-repo")
+	linkRepo := filepath.Join(base, "link-repo")
+	if err := os.MkdirAll(realRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRepo, linkRepo); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	resolvedRepo, err := filepath.EvalSymlinks(realRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Claude logs the symlink path while git rev-parse gave tracelet the real path.
+	w := Window{Repo: resolvedRepo, Start: t0, End: t0.Add(time.Minute)}
+	rec1 := userPrompt(1, "edit via symlink")
+	rec1["cwd"] = linkRepo
+	rec2 := assistant(2, "m1", 25, toolUse("t1", "Edit", map[string]any{"file_path": filepath.Join(linkRepo, "newdir", "file.go")}))
+	rec2["cwd"] = linkRepo
+
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeJSONL(t, path, []map[string]any{rec1, rec2}, "")
+	tr, err := ClaudeCode{}.Parse(path, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Actions) != 2 {
+		t.Fatalf("expected 2 actions across symlinked repo, got %+v", tr.Actions)
+	}
+	if tr.Actions[1].Path != "newdir/file.go" {
+		t.Errorf("symlinked edit path = %q, want newdir/file.go", tr.Actions[1].Path)
+	}
+}
+
+func TestClaudeCodeSubagentFileWithoutIsSidechain(t *testing.T) {
+	sub := filepath.Join(t.TempDir(), "projects", "-work-app", "s1", "subagents", "agent-7.jsonl")
+	writeJSONL(t, sub, []map[string]any{
+		userPrompt(1, "synthetic handoff"),
+		assistant(2, "m1", 10, toolUse("t1", "Read", map[string]any{"file_path": repo + "/a.go"})),
+	}, "")
+
+	tr, err := ClaudeCode{}.Parse(sub, win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Actions) != 1 || tr.Actions[0].Kind != Read || tr.Actions[0].Subagent != "agent-7" {
+		t.Fatalf("subagent actions = %+v", tr.Actions)
+	}
+}
+
+func TestClaudeCodeStreamingUsageTakesMax(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeJSONL(t, path, []map[string]any{
+		assistant(2, "m1", 1, map[string]any{"type": "text", "text": "Working on it."}),
+		assistant(2, "m1", 450, toolUse("t1", "Bash", map[string]any{"command": "go test"})),
+	}, "")
+
+	tr, err := ClaudeCode{}.Parse(path, win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Usage.Output != 450 {
+		t.Errorf("transcript output tokens = %d, want 450", tr.Usage.Output)
+	}
+	if len(tr.Actions) != 2 || tr.Actions[0].OutputTokens != 450 || tr.Actions[1].OutputTokens != 0 {
+		t.Errorf("action token attribution = %+v", tr.Actions)
 	}
 }
 

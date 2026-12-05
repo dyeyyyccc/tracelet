@@ -80,3 +80,18 @@ func TestTurnsEstimatedCostWhenSingleEndCost(t *testing.T) {
 		t.Errorf("turn 2 estimated cost = %v (est=%v), want ~0.75", turns[1].CostUSD, turns[1].CostEstimated)
 	}
 }
+
+func TestTurnsLiveRunningDuration(t *testing.T) {
+	now := time.Now()
+	start := now.Add(-5 * time.Second)
+	r := &Report{
+		Session: &store.Session{ID: 1, StartedAt: start, SeenAt: &now},
+		Actions: []store.Action{
+			{Seq: 1, At: now.Add(-3 * time.Second), Kind: transcript.Prompt, Summary: "still thinking"},
+		},
+	}
+	turns := r.Turns()
+	if len(turns) != 1 || turns[0].Duration() < 2*time.Second {
+		t.Fatalf("running turn duration = %v, want >= 2s", turns[0].Duration())
+	}
+}
