@@ -173,7 +173,7 @@ func fixture(t *testing.T) (*store.Store, string) {
 	actions := []store.Action{
 		{Agent: "x", At: at(11), Kind: "prompt", Summary: "fix the bug"},
 		{Agent: "x", At: at(13), Kind: "read", Path: "a.go", Summary: "a.go"},
-		{Agent: "x", At: at(14), Kind: "command", Tool: "Bash", Summary: "go test ./...", Failed: true, ExitCode: &one},
+		{Agent: "x", At: at(14), Kind: "command", Tool: "Bash", Summary: "go test ./...", Failed: true, ExitCode: &one, Output: "--- FAIL: TestA", Subagent: "helper-1"},
 	}
 	if err := st.SaveTranscripts(s2.ID, []store.Transcript{{Agent: "x", File: "f"}}, actions); err != nil {
 		t.Fatal(err)
@@ -210,9 +210,9 @@ func TestBrowseSessionAndStepDiff(t *testing.T) {
 	d.key("esc")
 	d.expect("Timeline (4)")
 
-	// A command opens its details.
+	// A command opens its details, including subagent and failure output.
 	d.key("j", "enter")
-	d.expect("exit       1", "go test ./...")
+	d.expect("subagent   helper-1", "exit       1", "go test ./...", "output:", "--- FAIL: TestA")
 	d.key("esc")
 
 	// v shows reads and keeps the cursor on the command.

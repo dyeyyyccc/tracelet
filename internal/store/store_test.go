@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -136,7 +137,7 @@ func TestTranscriptsAndActions(t *testing.T) {
 	actions := []Action{
 		{Agent: "claude-code", At: at, Kind: "prompt", Summary: "fix it"},
 		{Agent: "claude-code", At: at.Add(time.Second), Kind: "command", Tool: "Bash", Summary: "go test",
-			Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond},
+			Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond, Output: "FAIL TestLogin", Subagent: "agent-1"},
 	}
 	if err := st.SaveTranscripts(sess.ID, ts, actions); err != nil {
 		t.Fatal(err)
@@ -155,7 +156,8 @@ func TestTranscriptsAndActions(t *testing.T) {
 	}
 	gotActions, _ := st.Actions(sess.ID)
 	if len(gotActions) != 2 || gotActions[1].Seq != 2 || *gotActions[1].ExitCode != 1 ||
-		gotActions[1].Duration != 1500*time.Millisecond || !gotActions[1].Failed || gotActions[0].ExitCode != nil {
+		gotActions[1].Duration != 1500*time.Millisecond || !gotActions[1].Failed || gotActions[0].ExitCode != nil ||
+		gotActions[1].Output != "FAIL TestLogin" || gotActions[1].Subagent != "agent-1" {
 		t.Errorf("actions: %+v", gotActions)
 	}
 
@@ -222,5 +224,45 @@ func TestLiveSession(t *testing.T) {
 	events, _ = st.Events(sess.ID)
 	if got.Running() || got.SeenAt != nil || len(events) != 1 || events[0].Blob != "final" {
 		t.Fatalf("after finish: running=%v seen=%v events=%+v", got.Running(), got.SeenAt, events)
+	}
+}
+
+func TestMigrateOldActionsSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE sessions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, cwd TEXT NOT NULL,
+			command TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL,
+			ended_at INTEGER, exit_code INTEGER, before_sha TEXT NOT NULL, after_sha TEXT NOT NULL DEFAULT '',
+			files_changed INTEGER NOT NULL DEFAULT 0, insertions INTEGER NOT NULL DEFAULT 0, deletions INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE actions (
+			session_id INTEGER NOT NULL, seq INTEGER NOT NULL, agent TEXT NOT NULL,
+			at INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT NOT NULL DEFAULT '',
+			summary TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '',
+			failed INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, duration_ms INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (session_id, seq)
+		);
+		INSERT INTO sessions (id, repo, cwd, command, started_at, before_sha) VALUES (1, '/r', '/r', '["x"]', 1000, 'abc');
+		INSERT INTO actions (session_id, seq, agent, at, kind, summary) VALUES (1, 1, 'claude-code', 1000, 'prompt', 'old row');
+	`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open old db: %v", err)
+	}
+	defer st.Close()
+
+	acts, err := st.Actions(1)
+	if err != nil || len(acts) != 1 || acts[0].Summary != "old row" || acts[0].Output != "" || acts[0].Subagent != "" {
+		t.Fatalf("migrated actions = %+v, err=%v", acts, err)
 	}
 }

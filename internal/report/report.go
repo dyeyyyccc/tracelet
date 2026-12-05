@@ -123,7 +123,7 @@ func DetectLoops(s *store.Session, events []store.Event, actions []store.Action)
 	var cmds []loops.Command
 	for _, a := range actions {
 		if a.Kind == transcript.Command {
-			cmds = append(cmds, loops.Command{Seq: a.Seq, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode})
+			cmds = append(cmds, loops.Command{Seq: a.Seq, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output})
 		}
 	}
 	if len(steps) == 0 && len(cmds) == 0 {

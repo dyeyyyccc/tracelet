@@ -42,6 +42,7 @@ type Command struct {
 	Text     string
 	Failed   bool
 	ExitCode *int
+	Output   string
 }
 
 // Severity ranks how strongly a finding suggests a loop.
@@ -253,8 +254,15 @@ func (d *detector) failing(cmds []Command, steps []Step) []Finding {
 			seqs = append(seqs, r.Seq)
 		}
 		msg := fmt.Sprintf("failed %d times", len(g.fails))
+		var meta []string
 		if codes := exitCodes(g.fails); codes != "" {
-			msg += " (" + codes + ")"
+			meta = append(meta, codes)
+		}
+		if sameOutput(g.fails) {
+			meta = append(meta, "same error")
+		}
+		if len(meta) > 0 {
+			msg += " (" + strings.Join(meta, ", ") + ")"
 		}
 		sev := High
 		if passedAfter {
@@ -287,6 +295,23 @@ func exitCodes(fails []Command) string {
 		return ""
 	}
 	return "exit " + strings.Join(codes, ", ")
+}
+
+// sameOutput reports whether every failure recorded the same non-empty output.
+func sameOutput(fails []Command) bool {
+	if len(fails) < 2 {
+		return false
+	}
+	first := strings.TrimSpace(fails[0].Output)
+	if first == "" {
+		return false
+	}
+	for _, f := range fails[1:] {
+		if strings.TrimSpace(f.Output) != first {
+			return false
+		}
+	}
+	return true
 }
 
 // editedBetween names the files changed between two times, e.g.

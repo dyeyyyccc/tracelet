@@ -55,6 +55,8 @@ export interface Action {
   failed: boolean;
   exit_code: number | null;
   duration_ms: number;
+  output?: string;
+  subagent?: string;
 }
 
 export interface Step {

@@ -113,6 +113,8 @@ type Action struct {
 	Failed   bool
 	ExitCode *int
 	Duration time.Duration
+	Output   string
+	Subagent string
 }
 
 // Store wraps the SQLite database.
@@ -189,6 +191,8 @@ CREATE TABLE IF NOT EXISTS actions (
 	failed      INTEGER NOT NULL DEFAULT 0,
 	exit_code   INTEGER,
 	duration_ms INTEGER NOT NULL DEFAULT 0,
+	output      TEXT    NOT NULL DEFAULT '',
+	subagent    TEXT    NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, seq)
 );
 `
@@ -224,7 +228,58 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate adds columns introduced after the initial schema to existing DBs.
+func migrate(db *sql.DB) error {
+	cols, err := tableColumns(db, "actions")
+	if err != nil {
+		return err
+	}
+	add := []struct {
+		col string
+		ddl string
+	}{
+		{"output", `ALTER TABLE actions ADD COLUMN output TEXT NOT NULL DEFAULT ''`},
+		{"subagent", `ALTER TABLE actions ADD COLUMN subagent TEXT NOT NULL DEFAULT ''`},
+	}
+	for _, m := range add {
+		if cols[m.col] {
+			continue
+		}
+		if _, err := db.Exec(m.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var (
+			cid        int
+			name, typ  string
+			notNull    int
+			dflt       sql.NullString
+			primaryKey int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &primaryKey); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 // Close closes the database.
@@ -441,10 +496,10 @@ func (s *Store) SaveTranscripts(sessionID int64, ts []Transcript, actions []Acti
 			code = *a.ExitCode
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO actions (session_id, seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO actions (session_id, seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms, output, subagent)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sessionID, i+1, a.Agent, a.At.UnixMilli(), a.Kind, a.Tool, a.Summary, a.Path, a.Failed, code,
-			a.Duration.Milliseconds(),
+			a.Duration.Milliseconds(), a.Output, a.Subagent,
 		); err != nil {
 			return err
 		}
@@ -481,7 +536,7 @@ func (s *Store) Transcripts(sessionID int64) ([]Transcript, error) {
 
 // Actions returns a session's actions in order.
 func (s *Store) Actions(sessionID int64) ([]Action, error) {
-	rows, err := s.db.Query(`SELECT seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms
+	rows, err := s.db.Query(`SELECT seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms, output, subagent
 		FROM actions WHERE session_id = ? ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, err
@@ -492,7 +547,7 @@ func (s *Store) Actions(sessionID int64) ([]Action, error) {
 		var a Action
 		var atMs, durMs int64
 		var code sql.NullInt64
-		if err := rows.Scan(&a.Seq, &a.Agent, &atMs, &a.Kind, &a.Tool, &a.Summary, &a.Path, &a.Failed, &code, &durMs); err != nil {
+		if err := rows.Scan(&a.Seq, &a.Agent, &atMs, &a.Kind, &a.Tool, &a.Summary, &a.Path, &a.Failed, &code, &durMs, &a.Output, &a.Subagent); err != nil {
 			return nil, err
 		}
 		a.At = time.UnixMilli(atMs)

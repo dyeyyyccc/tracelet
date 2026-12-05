@@ -341,3 +341,24 @@ func TestTwoFailuresAreNormal(t *testing.T) {
 		t.Errorf("fail, fail, pass is normal iteration: [%s]", kinds(r))
 	}
 }
+
+func TestFailingCommandSameErrorOutput(t *testing.T) {
+	exit1 := 1
+	t0 := time.Now()
+	cmds := []Command{
+		{Seq: 1, At: t0.Add(time.Second), Text: "go test ./...", Failed: true, ExitCode: &exit1, Output: "FAIL TestLogin"},
+		{Seq: 2, At: t0.Add(2 * time.Second), Text: "go test ./...", Failed: true, ExitCode: &exit1, Output: "FAIL TestLogin"},
+		{Seq: 3, At: t0.Add(3 * time.Second), Text: "go test ./...", Failed: true, ExitCode: &exit1, Output: "FAIL TestLogin"},
+	}
+	f := requireFinding(t, Detect(nil, cmds, nil, Config{}), "failing")
+	if !strings.Contains(f.Message, "exit 1, same error") {
+		t.Errorf("expected same error note, got %q", f.Message)
+	}
+
+	// Distinct error outputs don't claim "same error".
+	cmds[2].Output = "FAIL TestLogout"
+	f = requireFinding(t, Detect(nil, cmds, nil, Config{}), "failing")
+	if strings.Contains(f.Message, "same error") {
+		t.Errorf("different outputs should not say same error: %q", f.Message)
+	}
+}

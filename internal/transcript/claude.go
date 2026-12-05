@@ -26,8 +26,9 @@ import (
 //
 // One API response is split across several "assistant" records (one per
 // content block) that repeat the same usage, so usage is counted once per
-// message ID. Records from sub-agents (isSidechain) count toward usage but
-// not toward the action list.
+// message ID. Records from sub-agents (isSidechain) count toward usage and
+// have their tool actions tagged with Subagent (their synthetic handoff
+// prompts are still skipped so only human prompts appear).
 type ClaudeCode struct {
 	// ConfigDir overrides $CLAUDE_CONFIG_DIR and ~/.claude (for tests).
 	ConfigDir string
@@ -51,21 +52,28 @@ func (c ClaudeCode) configDir() (string, error) {
 }
 
 // Find implements Reader: every transcript written to since the session
-// started. Project folder names encode the working directory lossily, so
-// Parse matches files to the repo by their content instead.
+// started (including per-session subagent transcripts). Project folder names
+// encode the working directory lossily, so Parse matches files to the repo by
+// their content instead.
 func (c ClaudeCode) Find(w Window) ([]string, error) {
 	dir, err := c.configDir()
 	if err != nil {
 		return nil, err
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "projects", "*", "*.jsonl"))
-	if err != nil {
-		return nil, err
+	patterns := []string{
+		filepath.Join(dir, "projects", "*", "*.jsonl"),
+		filepath.Join(dir, "projects", "*", "*", "subagents", "*.jsonl"),
 	}
 	var out []string
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil && !info.ModTime().Before(w.Start.Add(-slack)) {
-			out = append(out, f)
+	for _, pat := range patterns {
+		files, err := filepath.Glob(pat)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if info, err := os.Stat(f); err == nil && !info.ModTime().Before(w.Start.Add(-slack)) {
+				out = append(out, f)
+			}
 		}
 	}
 	return out, nil
@@ -76,6 +84,7 @@ type ccRecord struct {
 	Timestamp   string          `json:"timestamp"`
 	Cwd         string          `json:"cwd"`
 	IsSidechain bool            `json:"isSidechain"`
+	AgentID     string          `json:"agentId"`
 	IsMeta      bool            `json:"isMeta"`
 	Message     json.RawMessage `json:"message"`
 
@@ -215,30 +224,34 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 			t.Usage.Add(Usage{Input: msg.Usage.Input, Output: msg.Usage.Output,
 				CacheRead: msg.Usage.CacheRead, CacheWrite: msg.Usage.CacheWrite})
 		}
-		if rec.IsSidechain {
-			return
-		}
 		var blocks []ccBlock
 		if json.Unmarshal(msg.Content, &blocks) != nil {
 			return
 		}
+		sub := subagentLabel(rec)
 		for _, b := range blocks {
 			if b.Type == "tool_use" {
+				a := toolAction(b, ts, w)
+				a.Subagent = sub
 				pending[b.ID] = len(t.Actions)
-				t.Actions = append(t.Actions, toolAction(b, ts, w))
+				t.Actions = append(t.Actions, a)
 			}
 		}
 		return
 	}
 
 	// "user" records: a human prompt, or results of tool calls.
-	if rec.IsSidechain || rec.IsMeta {
+	// Subagent user records carry tool results (and synthetic task prompts,
+	// which we skip so only human prompts appear).
+	if rec.IsMeta {
 		return
 	}
 	var text string
 	if json.Unmarshal(msg.Content, &text) == nil {
-		if p := promptText(text); p != "" {
-			t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
+		if !rec.IsSidechain {
+			if p := promptText(text); p != "" {
+				t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
+			}
 		}
 		return
 	}
@@ -249,8 +262,10 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if p := promptText(b.Text); p != "" {
-				t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
+			if !rec.IsSidechain {
+				if p := promptText(b.Text); p != "" {
+					t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
+				}
 			}
 		case "tool_result":
 			i, ok := pending[b.ToolUseID]
@@ -261,17 +276,31 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 			a := &t.Actions[i]
 			a.Failed = b.IsError
 			a.Duration = ts.Sub(a.At)
-			if a.Kind == Command {
-				if !b.IsError {
-					zero := 0
-					a.ExitCode = &zero
-				} else if m := exitCodeRe.FindStringSubmatch(resultText(b.Content)); m != nil {
-					code, _ := strconv.Atoi(m[1])
-					a.ExitCode = &code
+			if b.IsError {
+				res := resultText(b.Content)
+				a.Output = truncateOutput(res)
+				if a.Kind == Command {
+					if m := exitCodeRe.FindStringSubmatch(res); m != nil {
+						code, _ := strconv.Atoi(m[1])
+						a.ExitCode = &code
+					}
 				}
+			} else if a.Kind == Command {
+				zero := 0
+				a.ExitCode = &zero
 			}
 		}
 	}
+}
+
+func subagentLabel(rec *ccRecord) string {
+	if !rec.IsSidechain {
+		return ""
+	}
+	if rec.AgentID != "" {
+		return rec.AgentID
+	}
+	return "subagent"
 }
 
 // jsonPath is how a path appears inside JSON strings (backslashes escaped
@@ -353,11 +382,13 @@ func resultText(raw json.RawMessage) string {
 	}
 	var blocks []ccBlock
 	if json.Unmarshal(raw, &blocks) == nil {
+		var parts []string
 		for _, b := range blocks {
-			if b.Type == "text" {
-				return b.Text
+			if b.Type == "text" && b.Text != "" {
+				parts = append(parts, b.Text)
 			}
 		}
+		return strings.Join(parts, "\n")
 	}
 	return ""
 }

@@ -479,6 +479,7 @@ func actionDetails(s *store.Session, a *store.Action) string {
 		}
 	}
 	field("agent", a.Agent)
+	field("subagent", a.Subagent)
 	field("tool", a.Tool)
 	field("at", fmt.Sprintf("%s (+%s)", a.At.Format("15:04:05"), a.At.Sub(s.StartedAt).Round(100*time.Millisecond)))
 	if a.Duration > 0 {
@@ -491,9 +492,14 @@ func actionDetails(s *store.Session, a *store.Action) string {
 		case a.Failed:
 			field("result", "failed")
 		}
+	} else if a.Failed {
+		field("result", "failed")
 	}
 	field("path", a.Path)
 	b.WriteString("\n" + a.Summary + "\n")
+	if a.Output != "" {
+		b.WriteString("\noutput:\n" + a.Output + "\n")
+	}
 	return b.String()
 }
 

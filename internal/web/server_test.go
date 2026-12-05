@@ -84,7 +84,7 @@ func fixture(t *testing.T) (*store.Store, string) {
 	exit1 := 1
 	actions := []store.Action{
 		{Agent: "x", At: at(1), Kind: "prompt", Summary: "fix <two>"},
-		{Agent: "x", At: at(3), Kind: "command", Summary: "go test", Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond},
+		{Agent: "x", At: at(3), Kind: "command", Summary: "go test", Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond, Output: "FAIL TestTwo", Subagent: "sub-1"},
 		{Agent: "x", At: at(5), Kind: "read", Path: "a.go", Summary: "a.go"},
 	}
 	if err := st.SaveTranscripts(s.ID, []store.Transcript{{Agent: "x", File: "f", Models: []string{"m"}, Output: 5}}, actions); err != nil {
@@ -169,7 +169,7 @@ func TestDetail(t *testing.T) {
 	if r := d.Timeline[1]; r.Step == nil || r.Step.Seq != 1 || r.Loop == "" {
 		t.Errorf("second row should be step 1, marked as a loop: %+v", r)
 	}
-	if c := d.Timeline[2].Action; c == nil || c.ExitCode == nil || *c.ExitCode != 1 || c.DurationMs != 1500 {
+	if c := d.Timeline[2].Action; c == nil || c.ExitCode == nil || *c.ExitCode != 1 || c.DurationMs != 1500 || c.Output != "FAIL TestTwo" || c.Subagent != "sub-1" {
 		t.Errorf("command row: %+v", c)
 	}
 	if len(d.Loops) == 0 || d.Loops[0].Subject != "a.go" || d.Loops[0].Findings[0].Kind != "rewrite" {
