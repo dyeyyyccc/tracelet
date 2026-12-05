@@ -44,14 +44,41 @@ func newRunCmd() *cobra.Command {
 	return c
 }
 
+type sessionConfig struct {
+	label      string
+	watchFiles bool
+	alerts     string
+	command    []string // stored on store.Session.Command
+	onStart    func(sess *store.Session)
+	onEvent    func(sess *store.Session, e watch.Event)
+	// wait blocks until the session should finish and returns its exit code.
+	// env holds TRACELET_EVENTS, TRACELET_SESSION, and optionally TRACELET_INBOX.
+	wait func(env []string) int
+}
+
 func runSession(label string, watchFiles bool, alerts string, argv []string) error {
+	return recordSession(sessionConfig{
+		label:      label,
+		watchFiles: watchFiles,
+		alerts:     alerts,
+		command:    argv,
+		onStart: func(sess *store.Session) {
+			fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
+		},
+		wait: func(env []string) int {
+			return runChild(argv, env)
+		},
+	})
+}
+
+func recordSession(cfg sessionConfig) error {
 	repo, err := currentRepo()
 	if err != nil {
 		return err
 	}
 	// Check --alerts before starting anything. The sink needs the session's
 	// start time, so it is built later.
-	if _, err := alertSink(alerts, time.Time{}); err != nil {
+	if _, err := alertSink(cfg.alerts, time.Time{}); err != nil {
 		return err
 	}
 	cwd, err := os.Getwd()
@@ -84,7 +111,7 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	liveSteps := make(chan liveStep, 4096)
 	var nSteps int
 	var rec *watch.Recorder
-	if watchFiles {
+	if cfg.watchFiles {
 		opts := watch.Options{OnEvent: func(e watch.Event) {
 			if m := mon.Load(); m != nil {
 				m.AddStep(e)
@@ -119,7 +146,7 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	// StartedAt is taken after setup so durations and timeline offsets
 	// measure the agent, not tracelet.
 	sess := &store.Session{
-		Repo: repo, Cwd: cwd, Command: argv, Label: label,
+		Repo: repo, Cwd: cwd, Command: cfg.command, Label: cfg.label,
 		StartedAt: time.Now(), BeforeSHA: before,
 	}
 	if err := st.Start(sess); err != nil {
@@ -130,7 +157,9 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 		stopWatching()
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
+	if cfg.onStart != nil {
+		cfg.onStart(sess)
+	}
 
 	// Keep viewers up to date: a heartbeat, and each step as it lands.
 	_ = st.Heartbeat(sess.ID)
@@ -156,6 +185,9 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 			e := ls.ev
 			_ = st.AddEvent(sess.ID, ls.seq, store.Event{At: e.At, Path: e.Path, Kind: string(e.Kind),
 				Insertions: e.Insertions, Deletions: e.Deletions, Blob: e.Blob})
+			if cfg.onEvent != nil {
+				cfg.onEvent(sess, e)
+			}
 		}
 	}()
 	stopLive := sync.OnceFunc(func() {
@@ -174,7 +206,7 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 		inbox = &live.Inbox{Dir: dir}
 		defer os.RemoveAll(dir)
 	}
-	userSink, _ := alertSink(alerts, sess.StartedAt)
+	userSink, _ := alertSink(cfg.alerts, sess.StartedAt)
 	notify := func(a live.Alert) {
 		if userSink != nil {
 			userSink(a)
@@ -207,7 +239,7 @@ func runSession(label string, watchFiles bool, alerts string, argv []string) err
 	if inbox != nil {
 		env = append(env, live.InboxEnv+"="+inbox.Dir)
 	}
-	code := runChild(argv, env)
+	code := cfg.wait(env)
 	end := time.Now()
 	if m := mon.Load(); m != nil {
 		m.Stop() // the end-of-session report takes over

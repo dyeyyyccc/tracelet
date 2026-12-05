@@ -198,6 +198,10 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
 	out, err := os.Create(dst)
 	if err != nil {
 		return err
@@ -206,7 +210,12 @@ func copyFile(src, dst string) error {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	// Preserve the original index mtime so git's racy-git check still triggers
+	// when a file is modified with the same size in the same second as the index.
+	return os.Chtimes(dst, info.ModTime(), info.ModTime())
 }
 
 func git(dir string, env []string, args ...string) (string, error) {
