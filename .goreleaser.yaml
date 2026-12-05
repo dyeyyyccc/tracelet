@@ -82,7 +82,9 @@ homebrew_casks:
     repository:
       owner: dyeyyyccc
       name: homebrew-tap
-      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+      # GoReleaser only accepts a bare {{ .Env.NAME }} here. The release
+      # workflow always sets it (empty when the secret is missing).
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     commit_author:
       name: dyeyyyccc
       email: 201382713+dyeyyyccc@users.noreply.github.com
@@ -90,7 +92,7 @@ homebrew_casks:
       post:
         # The binaries aren't signed or notarized, so macOS would refuse to
         # run them; drop the quarantine flag Homebrew sets on downloads.
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tracelet"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/tracelet"]
           end

@@ -65,3 +65,7 @@ jobs:
           version: "~> v2"
           args: release --snapshot --clean
       - run: ls -l dist && ./dist/tracelet_linux_amd64_v1/tracelet --version
+      # The snapshot writes the Homebrew cask without publishing it; make
+      # sure it is valid Ruby.
+      - name: Homebrew cask
+        run: cat dist/homebrew/Casks/tracelet.rb && ruby -c dist/homebrew/Casks/tracelet.rb
