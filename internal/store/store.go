@@ -103,18 +103,23 @@ type Transcript struct {
 
 // Action is one prompt, command or tool call from a transcript.
 type Action struct {
-	Seq      int
-	Agent    string
-	At       time.Time
-	Kind     string // prompt, command, edit, read, search, tool
-	Tool     string
-	Summary  string
-	Path     string
-	Failed   bool
-	ExitCode *int
-	Duration time.Duration
-	Output   string
-	Subagent string
+	Seq              int
+	Agent            string
+	At               time.Time
+	Kind             string // prompt, reply, thought, command, edit, read, search, tool
+	Tool             string
+	Summary          string
+	Path             string
+	Failed           bool
+	ExitCode         *int
+	Duration         time.Duration
+	Output           string
+	Subagent         string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	CostUSD          *float64
 }
 
 // Store wraps the SQLite database.
@@ -180,19 +185,24 @@ CREATE TABLE IF NOT EXISTS transcripts (
 );
 
 CREATE TABLE IF NOT EXISTS actions (
-	session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-	seq         INTEGER NOT NULL,
-	agent       TEXT    NOT NULL,
-	at          INTEGER NOT NULL,                    -- unix ms
-	kind        TEXT    NOT NULL,
-	tool        TEXT    NOT NULL DEFAULT '',
-	summary     TEXT    NOT NULL DEFAULT '',
-	path        TEXT    NOT NULL DEFAULT '',
-	failed      INTEGER NOT NULL DEFAULT 0,
-	exit_code   INTEGER,
-	duration_ms INTEGER NOT NULL DEFAULT 0,
-	output      TEXT    NOT NULL DEFAULT '',
-	subagent    TEXT    NOT NULL DEFAULT '',
+	session_id         INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	seq                INTEGER NOT NULL,
+	agent              TEXT    NOT NULL,
+	at                 INTEGER NOT NULL,                    -- unix ms
+	kind               TEXT    NOT NULL,
+	tool               TEXT    NOT NULL DEFAULT '',
+	summary            TEXT    NOT NULL DEFAULT '',
+	path               TEXT    NOT NULL DEFAULT '',
+	failed             INTEGER NOT NULL DEFAULT 0,
+	exit_code          INTEGER,
+	duration_ms        INTEGER NOT NULL DEFAULT 0,
+	output             TEXT    NOT NULL DEFAULT '',
+	subagent           TEXT    NOT NULL DEFAULT '',
+	input_tokens       INTEGER NOT NULL DEFAULT 0,
+	output_tokens      INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_usd           REAL,
 	PRIMARY KEY (session_id, seq)
 );
 `
@@ -247,6 +257,11 @@ func migrate(db *sql.DB) error {
 	}{
 		{"output", `ALTER TABLE actions ADD COLUMN output TEXT NOT NULL DEFAULT ''`},
 		{"subagent", `ALTER TABLE actions ADD COLUMN subagent TEXT NOT NULL DEFAULT ''`},
+		{"input_tokens", `ALTER TABLE actions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"output_tokens", `ALTER TABLE actions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"cache_read_tokens", `ALTER TABLE actions ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"cache_write_tokens", `ALTER TABLE actions ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"cost_usd", `ALTER TABLE actions ADD COLUMN cost_usd REAL`},
 	}
 	for _, m := range add {
 		if cols[m.col] {
@@ -491,15 +506,20 @@ func (s *Store) SaveTranscripts(sessionID int64, ts []Transcript, actions []Acti
 		}
 	}
 	for i, a := range actions {
-		var code any
+		var code, cost any
 		if a.ExitCode != nil {
 			code = *a.ExitCode
 		}
+		if a.CostUSD != nil {
+			cost = *a.CostUSD
+		}
 		if _, err := tx.Exec(
-			`INSERT INTO actions (session_id, seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms, output, subagent)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO actions (session_id, seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms,
+			   output, subagent, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sessionID, i+1, a.Agent, a.At.UnixMilli(), a.Kind, a.Tool, a.Summary, a.Path, a.Failed, code,
 			a.Duration.Milliseconds(), a.Output, a.Subagent,
+			a.InputTokens, a.OutputTokens, a.CacheReadTokens, a.CacheWriteTokens, cost,
 		); err != nil {
 			return err
 		}
@@ -536,7 +556,8 @@ func (s *Store) Transcripts(sessionID int64) ([]Transcript, error) {
 
 // Actions returns a session's actions in order.
 func (s *Store) Actions(sessionID int64) ([]Action, error) {
-	rows, err := s.db.Query(`SELECT seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms, output, subagent
+	rows, err := s.db.Query(`SELECT seq, agent, at, kind, tool, summary, path, failed, exit_code, duration_ms,
+		output, subagent, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
 		FROM actions WHERE session_id = ? ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, err
@@ -547,7 +568,9 @@ func (s *Store) Actions(sessionID int64) ([]Action, error) {
 		var a Action
 		var atMs, durMs int64
 		var code sql.NullInt64
-		if err := rows.Scan(&a.Seq, &a.Agent, &atMs, &a.Kind, &a.Tool, &a.Summary, &a.Path, &a.Failed, &code, &durMs, &a.Output, &a.Subagent); err != nil {
+		var cost sql.NullFloat64
+		if err := rows.Scan(&a.Seq, &a.Agent, &atMs, &a.Kind, &a.Tool, &a.Summary, &a.Path, &a.Failed, &code, &durMs,
+			&a.Output, &a.Subagent, &a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens, &cost); err != nil {
 			return nil, err
 		}
 		a.At = time.UnixMilli(atMs)
@@ -555,6 +578,10 @@ func (s *Store) Actions(sessionID int64) ([]Action, error) {
 		if code.Valid {
 			c := int(code.Int64)
 			a.ExitCode = &c
+		}
+		if cost.Valid {
+			c := cost.Float64
+			a.CostUSD = &c
 		}
 		out = append(out, a)
 	}

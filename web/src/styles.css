@@ -338,6 +338,26 @@ h1 .mono { font-size: .87em; }
 .fc .steps a { font-family: var(--font-mono); }
 .fc .sub + .sub { border-top: 1px dashed var(--color-rule); padding-top: 6px; }
 
+/* Turns view */
+.detail-head .via { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); text-decoration: none; padding: 1px 6px; border: 1px solid var(--color-rule); border-radius: var(--radius-sm); }
+.detail-head .via:hover { color: var(--color-ink); border-color: var(--color-muted); }
+.tcard {
+  border: 1px solid var(--color-rule); border-left: 3px solid var(--color-accent); border-radius: var(--radius-sm);
+  padding: 14px 16px; background: var(--color-surface); display: flex; flex-direction: column; gap: 10px;
+}
+.tcard .hd { display: flex; justify-content: space-between; gap: 12px; font-family: var(--font-mono); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--color-accent); }
+.tcard .sev { color: var(--color-muted); text-transform: none; letter-spacing: 0; }
+.tcard .tprompt { font-size: var(--text-base); font-style: italic; line-height: 1.45; }
+.tcard .treply { display: flex; flex-direction: column; gap: 6px; }
+.tcard pre {
+  font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--color-sunken); padding: 10px 12px; border-radius: var(--radius-sm); line-height: 1.45; margin: 0;
+}
+.tcard .tthought summary { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); cursor: pointer; }
+.tcard .tthought pre { margin-top: 6px; color: var(--color-muted); }
+.tcard .steps { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: baseline; }
+.tcard .steps a { font-family: var(--font-mono); }
+
 @media (max-width: 900px) {
   .head, .filters, .shead-block, .foot { padding-left: 20px; padding-right: 20px; }
   .table { margin: 0 20px 24px; }

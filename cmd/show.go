@@ -37,6 +37,7 @@ func newShowCmd() *cobra.Command {
 			printFiles(r)
 			printRules(r)
 			printLoops(r)
+			printTurns(r)
 			if !noTimeline {
 				printTimeline(r, verbose)
 			}
@@ -143,6 +144,58 @@ func printLoops(r *report.Report) {
 	}
 }
 
+// printTurns prints a compact per-turn breakdown (prompt, assistant plan/reply,
+// files changed, tokens and cost) when the session has prompts or assistant replies.
+func printTurns(r *report.Report) {
+	turns := r.Turns()
+	hasNarrative := false
+	for _, t := range turns {
+		if t.Prompt != nil || len(t.Replies) > 0 || len(t.Thoughts) > 0 {
+			hasNarrative = true
+			break
+		}
+	}
+	if !hasNarrative {
+		return
+	}
+	fmt.Printf("\n%s\n", bold("Turns"))
+	for _, t := range turns {
+		title := "(no prompt)"
+		if t.Prompt != nil {
+			title = "“" + truncate(t.Prompt.Summary, 64) + "”"
+		}
+		var meta []string
+		if d := t.Duration(); d > 0 {
+			meta = append(meta, formatDuration(d))
+		}
+		if len(t.Files) > 0 {
+			meta = append(meta, fmt.Sprintf("%d %s", len(t.Files), plural(len(t.Files), "file", "files")))
+		}
+		if t.FailedCmds > 0 {
+			meta = append(meta, red(fmt.Sprintf("%d failed", t.FailedCmds)))
+		}
+		if t.Usage.Output > 0 {
+			meta = append(meta, formatTokens(t.Usage.Output)+" out")
+		}
+		if t.CostUSD != nil {
+			prefix := ""
+			if t.CostEstimated {
+				prefix = "~"
+			}
+			meta = append(meta, prefix+formatCost(*t.CostUSD))
+		}
+		line := fmt.Sprintf("  %s  %s", bold(fmt.Sprintf("#%d", t.Number)), title)
+		if len(meta) > 0 {
+			line += "  " + dim("· "+strings.Join(meta, " · "))
+		}
+		fmt.Println(line)
+		if len(t.Replies) > 0 {
+			last := t.Replies[len(t.Replies)-1]
+			fmt.Printf("      %s %s\n", dim("said:"), truncate(last.Summary, 88))
+		}
+	}
+}
+
 const maxTextWidth = 72
 
 func printTimeline(r *report.Report, verbose bool) {
@@ -215,6 +268,10 @@ func rowLabel(row report.Row) string {
 		return kindLabel(row.Kind)
 	case row.Kind == transcript.Prompt:
 		return cyan("prompt  ")
+	case row.Kind == transcript.Reply:
+		return cyan("said    ")
+	case row.Kind == transcript.Thought:
+		return dim("thought ")
 	case row.Kind == transcript.Command:
 		return "ran     "
 	default:

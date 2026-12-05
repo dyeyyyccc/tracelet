@@ -20,8 +20,8 @@ import {
 } from '../ui.ts';
 import { exitText, sessionDuration, status } from './sessions.ts';
 
-export type Tab = 'timeline' | 'files' | 'loops' | 'rules' | 'diff';
-const tabs: Tab[] = ['timeline', 'files', 'loops', 'rules'];
+export type Tab = 'timeline' | 'files' | 'loops' | 'rules' | 'turns' | 'diff';
+const tabs: Tab[] = ['timeline', 'files', 'loops', 'rules', 'turns'];
 
 export class SessionView {
   readonly el = h('main', { class: 'page' });
@@ -108,6 +108,7 @@ export class SessionView {
       case '2':
       case '3':
       case '4':
+      case '5':
         this.navigate(this.hash(tabs[Number(e.key) - 1]));
         return true;
       case 'v':
@@ -188,6 +189,9 @@ export class SessionView {
       case 'rules':
         body = this.rulesView(d);
         break;
+      case 'turns':
+        body = this.turnsView(d);
+        break;
       case 'diff':
         body = h('div', { class: 'split one' }, h('div', { class: 'right' }));
         break;
@@ -244,6 +248,7 @@ export class SessionView {
         tab('Files', d.files.length, this.tab === 'files', () => this.navigate(this.hash('files'))),
         tab('Loops', loopCount, this.tab === 'loops', () => this.navigate(this.hash('loops')), loopCount ? 'loop' : undefined),
         tab('Rules', d.rules.length, this.tab === 'rules', () => this.navigate(this.hash('rules')), d.rules.length ? 'del' : undefined),
+        tab('Turns', d.turns.length, this.tab === 'turns', () => this.navigate(this.hash('turns'))),
         this.tab === 'timeline' && (d.hidden > 0 || this.verbose)
           ? h(
               'label',
@@ -364,8 +369,20 @@ export class SessionView {
     if (!r) return mount(pane);
     if (r.step) {
       const st = r.step;
+      const via = st.caused_by
+        ? h(
+            'a',
+            {
+              class: 'via',
+              href: '#',
+              title: st.caused_by.summary,
+              onclick: (e: Event) => (e.preventDefault(), this.jumpTo(undefined, st.caused_by!.seq)),
+            },
+            `via ${st.caused_by.tool || st.caused_by.kind}`,
+          )
+        : null;
       show(
-        h('div', { class: 'detail-head' }, h('span', { class: 'lbl' }, `Step ${st.seq}`), h('span', { class: 'path', title: st.path }, st.path), delta(st.insertions, st.deletions), h('span', { class: 'sp' }), h('a', { href: this.hash('diff') }, 'full diff →')),
+        h('div', { class: 'detail-head' }, h('span', { class: 'lbl' }, `Step ${st.seq}`), h('span', { class: 'path', title: st.path }, st.path), delta(st.insertions, st.deletions), via, h('span', { class: 'sp' }), h('a', { href: this.hash('diff') }, 'full diff →')),
         `step:${st.seq}`,
         () => api.stepDiff(this.id, st.seq),
         false,
@@ -450,6 +467,52 @@ export class SessionView {
     );
   }
 
+  private turnsView(d: Detail): HTMLElement {
+    const main =
+      d.turns.length === 0
+        ? [h('div', { class: 'notice' }, 'No turns recorded for this session.')]
+        : d.turns.map((t) => {
+            const parts: string[] = [];
+            if (t.duration_ms > 0) parts.push(duration(t.duration_ms));
+            if (t.files.length) parts.push(`${t.files.length} ${plural(t.files.length, 'file', 'files')}`);
+            if (t.usage && t.usage.output > 0) parts.push(`${tokens(t.usage.output)} out`);
+            if (t.cost_usd !== null) parts.push(`${t.cost_estimated ? '~' : ''}${cost(t.cost_usd)}`);
+            return h(
+              'article',
+              { class: 'tcard' },
+              h(
+                'div',
+                { class: 'hd' },
+                h('span', { class: 'kind' }, `Turn #${t.number}`),
+                h('span', { class: 'sev' }, parts.join(' · ')),
+              ),
+              h('div', { class: 'tprompt' }, t.prompt ? `“${t.prompt}”` : '(activity before first prompt)'),
+              t.replies.length
+                ? h(
+                    'div',
+                    { class: 'treply' },
+                    h('div', { class: 'lbl' }, 'Assistant'),
+                    ...t.replies.map((txt) => h('pre', null, txt)),
+                  )
+                : null,
+              t.thoughts.length
+                ? h(
+                    'details',
+                    { class: 'tthought' },
+                    h('summary', null, `Reasoning (${t.thoughts.length})`),
+                    ...t.thoughts.map((txt) => h('pre', null, txt)),
+                  )
+                : null,
+              this.refs(d, t.steps, t.commands),
+            );
+          });
+    return h(
+      'div',
+      { class: 'findings single' },
+      h('div', { class: 'fcol' }, h('div', { class: 'lbl' }, 'Turns · prompt, reasoning, cost and changes'), main),
+    );
+  }
+
   /** Links from a finding to the timeline rows it involves. */
   private refs(d: Detail, steps: number[], actions: number[]): HTMLElement | null {
     if (steps.length === 0 && actions.length === 0) return null;
@@ -513,6 +576,10 @@ function rowProps(r: Row, totalMs: number, selected: boolean): TimelineRowProps 
   switch (a.kind) {
     case 'prompt':
       return { time, kindLabel: 'prompt', text: `“${oneLine(a.summary)}”`, detail: withSubagent(''), kind: 'prompt', mark, selected, title: a.summary };
+    case 'reply':
+      return { time, kindLabel: 'said', text: oneLine(a.summary), detail: withSubagent(a.output_tokens ? `${tokens(a.output_tokens)} out` : ''), kind: 'prompt', mark, selected, title: a.summary };
+    case 'thought':
+      return { time, kindLabel: 'thought', text: oneLine(a.summary), detail: withSubagent(''), kind: 'tool', mark, selected, title: a.summary };
     case 'command': {
       const failed = a.failed || (a.exit_code !== null && a.exit_code !== 0);
       const dur = a.duration_ms > 0 ? duration(a.duration_ms) : '';
@@ -528,7 +595,7 @@ function rowProps(r: Row, totalMs: number, selected: boolean): TimelineRowProps 
 
 function actionDetail(r: Row): HTMLElement[] {
   const a = r.action!;
-  const label = a.kind === 'command' ? 'Command' : a.kind === 'prompt' ? 'Prompt' : a.kind === 'tool' ? a.tool || 'Tool call' : a.kind;
+  const label = a.kind === 'command' ? 'Command' : a.kind === 'prompt' ? 'Prompt' : a.kind === 'reply' ? 'Assistant' : a.kind === 'thought' ? 'Reasoning' : a.kind === 'tool' ? a.tool || 'Tool call' : a.kind;
   const facts: [string, string][] = [];
   if (a.agent) facts.push(['agent', a.agent]);
   if (a.subagent) facts.push(['subagent', a.subagent]);
@@ -540,6 +607,14 @@ function actionDetail(r: Row): HTMLElement[] {
     facts.push(['result', 'failed']);
   }
   if (a.duration_ms > 0) facts.push(['duration', duration(a.duration_ms)]);
+  const totalTok = (a.input_tokens ?? 0) + (a.output_tokens ?? 0) + (a.cache_read_tokens ?? 0) + (a.cache_write_tokens ?? 0);
+  if (totalTok > 0) {
+    facts.push(['tokens', `${tokens(a.output_tokens ?? 0)} out · ${tokens(a.input_tokens ?? 0)} in · ${tokens(a.cache_read_tokens ?? 0)} cache`]);
+  }
+  if (a.cost_usd !== undefined && a.cost_usd !== null) {
+    facts.push(['cost', cost(a.cost_usd)]);
+  }
+  const showOutput = a.output && a.output !== a.summary;
   return [
     h('div', { class: 'detail-head' }, h('span', { class: 'lbl' }, label)),
     h(
@@ -548,8 +623,8 @@ function actionDetail(r: Row): HTMLElement[] {
       h(
         'div',
         { class: 'detail-body' },
-        h('pre', null, a.summary || '(empty)'),
-        a.output
+        h('pre', null, (a.kind === 'reply' || a.kind === 'thought') && a.output ? a.output : a.summary || '(empty)'),
+        showOutput && a.kind !== 'reply' && a.kind !== 'thought'
           ? h(
               'div',
               { class: 'detail-out' },

@@ -231,13 +231,14 @@ func (r *Report) EditCounts() map[string]int {
 
 // Row is one line of the merged timeline: a file change or an action.
 type Row struct {
-	At     time.Time
-	Mark   loops.Severity // 0 = not part of a loop finding
-	Rule   bool           // the step broke one of the repo's rules
-	Kind   string         // created/modified/deleted, or an action kind
-	Text   string
-	Event  *store.Event  // set for file changes
-	Action *store.Action // set for transcript actions
+	At       time.Time
+	Mark     loops.Severity // 0 = not part of a loop finding
+	Rule     bool           // the step broke one of the repo's rules
+	Kind     string         // created/modified/deleted, or an action kind
+	Text     string
+	Event    *store.Event  // set for file changes
+	Action   *store.Action // set for transcript actions
+	CausedBy *store.Action // for file changes, the Edit/Command action that likely caused it
 }
 
 // IsFile reports whether the row is a file change.
@@ -283,7 +284,7 @@ func (r *Report) Timeline(verbose bool) []Row {
 	nActions := len(rows)
 	for i := range r.Events {
 		e := &r.Events[i]
-		rows = append(rows, Row{At: e.At, Mark: stepMarks[e.Seq], Rule: ruleSteps[e.Seq], Kind: e.Kind, Text: e.Path, Event: e})
+		rows = append(rows, Row{At: e.At, Mark: stepMarks[e.Seq], Rule: ruleSteps[e.Seq], Kind: e.Kind, Text: e.Path, Event: e, CausedBy: r.StepCause(*e)})
 	}
 	// At the same instant, the agent's action comes before the file change
 	// it caused.

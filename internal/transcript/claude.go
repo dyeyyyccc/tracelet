@@ -108,6 +108,7 @@ type ccMessage struct {
 type ccBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
@@ -129,14 +130,16 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 	t := &Transcript{Agent: c.Agent(), File: file}
 	repoRef := jsonPath(w.Repo)
 	var (
-		matched   bool      // the file touched this repo during the window
-		lastTS    time.Time // latest timestamp seen so far, by file position
-		seenMsg   = map[string]bool{}
-		models    = map[string]bool{}
-		pending   = map[string]int{} // tool_use id -> index in t.Actions
-		costBase  = map[int64]float64{}
-		costLast  = map[int64]float64{}
-		costFound bool
+		matched      bool      // the file touched this repo during the window
+		lastTS       time.Time // latest timestamp seen so far, by file position
+		seenMsg      = map[string]bool{}
+		pendingUsage = map[string]Usage{} // msg ID -> usage awaiting its first emitted action
+		models       = map[string]bool{}
+		pending      = map[string]int{} // tool_use id -> index in t.Actions
+		costBase     = map[int64]float64{}
+		costLast     = map[int64]float64{}
+		costFound    bool
+		lastAction   = -1 // index of latest assistant action in t.Actions (for cost deltas)
 	)
 
 	handle := func(rec *ccRecord) {
@@ -147,6 +150,18 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 				case lastTS.IsZero() || lastTS.Before(w.Start.Add(-slack)):
 					costBase[rec.StartTime] = *rec.TotalCostUSD
 				case w.Contains(lastTS):
+					prev, hasPrev := costLast[rec.StartTime]
+					if !hasPrev {
+						prev = costBase[rec.StartTime]
+					}
+					delta := *rec.TotalCostUSD - prev
+					if delta > 0 && lastAction >= 0 && lastAction < len(t.Actions) {
+						a := &t.Actions[lastAction]
+						if a.CostUSD == nil {
+							a.CostUSD = new(float64)
+						}
+						*a.CostUSD += delta
+					}
 					costLast[rec.StartTime] = *rec.TotalCostUSD
 					costFound = true
 				}
@@ -165,7 +180,7 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 			if !matched && (w.InRepo(rec.Cwd) || mentions(rec.Message, repoRef)) {
 				matched = true
 			}
-			c.record(rec, ts, w, t, seenMsg, models, pending)
+			c.record(rec, ts, w, t, seenMsg, pendingUsage, models, pending, &lastAction)
 		}
 	}
 
@@ -208,7 +223,7 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 }
 
 func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
-	seenMsg, models map[string]bool, pending map[string]int) {
+	seenMsg map[string]bool, pendingUsage map[string]Usage, models map[string]bool, pending map[string]int, lastAction *int) {
 
 	var msg ccMessage
 	if json.Unmarshal(rec.Message, &msg) != nil {
@@ -221,20 +236,53 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 		}
 		if msg.Usage != nil && msg.ID != "" && !seenMsg[msg.ID] {
 			seenMsg[msg.ID] = true
-			t.Usage.Add(Usage{Input: msg.Usage.Input, Output: msg.Usage.Output,
-				CacheRead: msg.Usage.CacheRead, CacheWrite: msg.Usage.CacheWrite})
+			u := Usage{Input: msg.Usage.Input, Output: msg.Usage.Output,
+				CacheRead: msg.Usage.CacheRead, CacheWrite: msg.Usage.CacheWrite}
+			t.Usage.Add(u)
+			if u.Total() > 0 {
+				pendingUsage[msg.ID] = u
+			}
 		}
 		var blocks []ccBlock
 		if json.Unmarshal(msg.Content, &blocks) != nil {
 			return
 		}
 		sub := subagentLabel(rec)
+		attachUsage := func(a *Action) {
+			if msg.ID == "" {
+				return
+			}
+			if u, ok := pendingUsage[msg.ID]; ok {
+				a.InputTokens = u.Input
+				a.OutputTokens = u.Output
+				a.CacheReadTokens = u.CacheRead
+				a.CacheWriteTokens = u.CacheWrite
+				delete(pendingUsage, msg.ID)
+			}
+		}
 		for _, b := range blocks {
-			if b.Type == "tool_use" {
+			switch b.Type {
+			case "tool_use":
 				a := toolAction(b, ts, w)
 				a.Subagent = sub
+				attachUsage(&a)
 				pending[b.ID] = len(t.Actions)
+				*lastAction = len(t.Actions)
 				t.Actions = append(t.Actions, a)
+			case "text":
+				if txt := strings.TrimSpace(b.Text); txt != "" {
+					a := Action{At: ts, Kind: Reply, Summary: firstLine(txt, 200), Output: truncateOutput(txt), Subagent: sub}
+					attachUsage(&a)
+					*lastAction = len(t.Actions)
+					t.Actions = append(t.Actions, a)
+				}
+			case "thinking":
+				if txt := strings.TrimSpace(b.Thinking); txt != "" {
+					a := Action{At: ts, Kind: Thought, Summary: firstLine(txt, 200), Output: truncateOutput(txt), Subagent: sub}
+					attachUsage(&a)
+					*lastAction = len(t.Actions)
+					t.Actions = append(t.Actions, a)
+				}
 			}
 		}
 		return

@@ -74,7 +74,7 @@ type eventLine struct {
 	CostUSD    *float64   `json:"cost_usd"`
 }
 
-var validKinds = map[string]bool{Prompt: true, Command: true, Edit: true, Read: true, Search: true, Tool: true}
+var validKinds = map[string]bool{Prompt: true, Reply: true, Thought: true, Command: true, Edit: true, Read: true, Search: true, Tool: true}
 
 // Parse implements Reader. Malformed lines are skipped, since the file is
 // written by arbitrary tools; the error lists how many.
@@ -135,9 +135,17 @@ func (e Events) apply(ev eventLine, w Window, t *Transcript, models map[string]b
 	a := Action{
 		At: w.End, Kind: ev.Kind, Tool: ev.Tool, Summary: firstLine(ev.Summary, 500),
 		Path: w.RelPath(ev.Path), Failed: ev.Failed, ExitCode: ev.ExitCode,
-		Duration: time.Duration(ev.DurationMs) * time.Millisecond,
-		Output:   truncateOutput(ev.OutputText),
-		Subagent: strings.TrimSpace(ev.Subagent),
+		Duration:         time.Duration(ev.DurationMs) * time.Millisecond,
+		Output:           truncateOutput(ev.OutputText),
+		Subagent:         strings.TrimSpace(ev.Subagent),
+		InputTokens:      ev.Input,
+		OutputTokens:     ev.Output,
+		CacheReadTokens:  ev.CacheRead,
+		CacheWriteTokens: ev.CacheWrite,
+	}
+	if ev.CostUSD != nil {
+		c := *ev.CostUSD
+		a.CostUSD = &c
 	}
 	if ev.At != nil {
 		a.At = *ev.At

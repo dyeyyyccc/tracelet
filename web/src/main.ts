@@ -28,7 +28,7 @@ let session: SessionView | null = null;
 let timer = 0;
 
 function parse(hash: string): Route {
-  const m = /^#\/s\/(\d+)(?:\/(files|loops|rules|diff))?\/?$/.exec(hash);
+  const m = /^#\/s\/(\d+)(?:\/(files|loops|rules|turns|diff))?\/?$/.exec(hash);
   if (m) return { name: 'session', id: Number(m[1]), tab: (m[2] as Tab | undefined) ?? 'timeline' };
   return { name: 'list', all: hash === '#/all' || !info.repo };
 }

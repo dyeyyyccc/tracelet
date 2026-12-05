@@ -67,24 +67,54 @@ type fileJSON struct {
 }
 
 type actionJSON struct {
-	Seq        int    `json:"seq"`
-	Agent      string `json:"agent"`
-	Kind       string `json:"kind"`
-	Tool       string `json:"tool"`
-	Summary    string `json:"summary"`
-	Path       string `json:"path"`
-	Failed     bool   `json:"failed"`
-	ExitCode   *int   `json:"exit_code"`
-	DurationMs int64  `json:"duration_ms"`
-	Output     string `json:"output,omitempty"`
-	Subagent   string `json:"subagent,omitempty"`
+	Seq              int      `json:"seq"`
+	Agent            string   `json:"agent"`
+	Kind             string   `json:"kind"`
+	Tool             string   `json:"tool"`
+	Summary          string   `json:"summary"`
+	Path             string   `json:"path"`
+	Failed           bool     `json:"failed"`
+	ExitCode         *int     `json:"exit_code"`
+	DurationMs       int64    `json:"duration_ms"`
+	Output           string   `json:"output,omitempty"`
+	Subagent         string   `json:"subagent,omitempty"`
+	InputTokens      int64    `json:"input_tokens,omitempty"`
+	OutputTokens     int64    `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64    `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64    `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
+}
+
+type causeJSON struct {
+	Seq     int    `json:"seq"`
+	Kind    string `json:"kind"`
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
 }
 
 type stepJSON struct {
-	Seq        int    `json:"seq"`
-	Path       string `json:"path"`
-	Insertions int    `json:"insertions"`
-	Deletions  int    `json:"deletions"`
+	Seq        int        `json:"seq"`
+	Path       string     `json:"path"`
+	Insertions int        `json:"insertions"`
+	Deletions  int        `json:"deletions"`
+	CausedBy   *causeJSON `json:"caused_by,omitempty"`
+}
+
+type turnJSON struct {
+	Number        int        `json:"number"`
+	Prompt        string     `json:"prompt"`
+	PromptSeq     int        `json:"prompt_seq,omitempty"`
+	OffsetMs      int64      `json:"offset_ms"`
+	DurationMs    int64      `json:"duration_ms"`
+	Replies       []string   `json:"replies"`
+	Thoughts      []string   `json:"thoughts"`
+	Files         []string   `json:"files"`
+	Steps         []int      `json:"steps"`
+	Commands      []int      `json:"commands"`
+	FailedCmds    int        `json:"failed_cmds"`
+	Usage         *usageJSON `json:"usage,omitempty"`
+	CostUSD       *float64   `json:"cost_usd"`
+	CostEstimated bool       `json:"cost_estimated,omitempty"`
 }
 
 type rowJSON struct {
@@ -126,6 +156,7 @@ type detailJSON struct {
 	Usage    *usageJSON  `json:"usage"` // nil without a transcript
 	Files    []fileJSON  `json:"files"`
 	Timeline []rowJSON   `json:"timeline"`
+	Turns    []turnJSON  `json:"turns"`
 	// Hidden is how many reads, searches and other tool calls the timeline
 	// leaves out unless asked for with ?verbose=1.
 	Hidden          int             `json:"hidden"`
@@ -163,7 +194,7 @@ func toDetail(r *report.Report, verbose bool) detailJSON {
 	s := r.Session
 	d := detailJSON{
 		Session: toSession(s),
-		Files:   []fileJSON{}, Timeline: []rowJSON{}, Loops: []loopGroupJSON{}, Rules: []ruleJSON{},
+		Files:   []fileJSON{}, Timeline: []rowJSON{}, Turns: []turnJSON{}, Loops: []loopGroupJSON{}, Rules: []ruleJSON{},
 		RulesFrom: r.RulesFrom,
 	}
 	sum := r.Summary()
@@ -187,14 +218,66 @@ func toDetail(r *report.Report, verbose bool) detailJSON {
 		j := rowJSON{OffsetMs: row.At.Sub(s.StartedAt).Milliseconds(), Kind: row.Kind, Text: row.Text,
 			Loop: severity(row.Mark), Rule: row.Rule}
 		if e := row.Event; e != nil {
-			j.Step = &stepJSON{Seq: e.Seq, Path: e.Path, Insertions: e.Insertions, Deletions: e.Deletions}
+			st := &stepJSON{Seq: e.Seq, Path: e.Path, Insertions: e.Insertions, Deletions: e.Deletions}
+			if c := row.CausedBy; c != nil {
+				st.CausedBy = &causeJSON{Seq: c.Seq, Kind: c.Kind, Tool: c.Tool, Summary: c.Summary}
+			}
+			j.Step = st
 		}
 		if a := row.Action; a != nil {
 			j.Action = &actionJSON{Seq: a.Seq, Agent: a.Agent, Kind: a.Kind, Tool: a.Tool, Summary: a.Summary,
 				Path: a.Path, Failed: a.Failed, ExitCode: a.ExitCode, DurationMs: a.Duration.Milliseconds(),
-				Output: a.Output, Subagent: a.Subagent}
+				Output: a.Output, Subagent: a.Subagent,
+				InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
+				CacheReadTokens: a.CacheReadTokens, CacheWriteTokens: a.CacheWriteTokens, CostUSD: a.CostUSD}
 		}
 		d.Timeline = append(d.Timeline, j)
+	}
+
+	for _, t := range r.Turns() {
+		tj := turnJSON{
+			Number:        t.Number,
+			OffsetMs:      t.StartedAt.Sub(s.StartedAt).Milliseconds(),
+			DurationMs:    t.Duration().Milliseconds(),
+			Replies:       []string{},
+			Thoughts:      []string{},
+			Files:         nonNil(t.Files),
+			Steps:         []int{},
+			Commands:      []int{},
+			FailedCmds:    t.FailedCmds,
+			CostUSD:       t.CostUSD,
+			CostEstimated: t.CostEstimated,
+		}
+		if t.Prompt != nil {
+			tj.Prompt = t.Prompt.Summary
+			tj.PromptSeq = t.Prompt.Seq
+		}
+		for _, rep := range t.Replies {
+			txt := rep.Output
+			if txt == "" {
+				txt = rep.Summary
+			}
+			tj.Replies = append(tj.Replies, txt)
+		}
+		for _, th := range t.Thoughts {
+			txt := th.Output
+			if txt == "" {
+				txt = th.Summary
+			}
+			tj.Thoughts = append(tj.Thoughts, txt)
+		}
+		for _, e := range t.Steps {
+			tj.Steps = append(tj.Steps, e.Seq)
+		}
+		for _, a := range t.Actions {
+			if a.Kind == "command" {
+				tj.Commands = append(tj.Commands, a.Seq)
+			}
+		}
+		if t.Usage.Total() > 0 {
+			tj.Usage = &usageJSON{Input: t.Usage.Input, Output: t.Usage.Output, CacheRead: t.Usage.CacheRead, CacheWrite: t.Usage.CacheWrite}
+		}
+		d.Turns = append(d.Turns, tj)
 	}
 
 	if r.LoopErr != nil {

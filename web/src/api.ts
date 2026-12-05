@@ -57,6 +57,18 @@ export interface Action {
   duration_ms: number;
   output?: string;
   subagent?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost_usd?: number | null;
+}
+
+export interface Cause {
+  seq: number;
+  kind: string;
+  tool: string;
+  summary: string;
 }
 
 export interface Step {
@@ -64,6 +76,24 @@ export interface Step {
   path: string;
   insertions: number;
   deletions: number;
+  caused_by?: Cause;
+}
+
+export interface Turn {
+  number: number;
+  prompt: string;
+  prompt_seq?: number;
+  offset_ms: number;
+  duration_ms: number;
+  replies: string[];
+  thoughts: string[];
+  files: string[];
+  steps: number[];
+  commands: number[];
+  failed_cmds: number;
+  usage?: Usage;
+  cost_usd: number | null;
+  cost_estimated?: boolean;
 }
 
 export type Severity = 'high' | 'medium' | '';
@@ -108,6 +138,7 @@ export interface Detail {
   usage: Usage | null;
   files: FileChange[];
   timeline: Row[];
+  turns: Turn[];
   /** Rows left out of the timeline unless asked for with verbose. */
   hidden: number;
   loops: LoopGroup[];
