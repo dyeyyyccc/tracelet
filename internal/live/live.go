@@ -206,7 +206,7 @@ func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 	sort.SliceStable(all, func(i, j int) bool { return all[i].At.Before(all[j].At) })
 	for i, a := range all {
 		if a.Kind == transcript.Command {
-			cmds = append(cmds, loops.Command{Seq: i + 1, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode})
+			cmds = append(cmds, loops.Command{Seq: i + 1, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output})
 		}
 	}
 	return cmds, hasTranscript, grew

@@ -415,12 +415,16 @@ func rowLabel(row report.Row) string {
 }
 
 func rowNote(row report.Row) string {
-	switch {
-	case row.IsFile():
+	if row.IsFile() {
 		return lineStat(row.Event.Insertions, row.Event.Deletions)
+	}
+	if row.Action == nil {
+		return ""
+	}
+	a := row.Action
+	var out string
+	switch {
 	case row.Kind == transcript.Command:
-		a := row.Action
-		var out string
 		switch {
 		case a.ExitCode != nil && *a.ExitCode == 0 && !a.Failed:
 			out = styleGreen.Render("✓")
@@ -432,9 +436,17 @@ func rowNote(row report.Row) string {
 		if a.Duration.Seconds() >= 1 {
 			out += styleDim.Render(" · " + format.Duration(a.Duration))
 		}
-		return out
+	case a.Failed:
+		out = styleRed.Render("✗ failed")
 	}
-	return ""
+	if a.Subagent != "" {
+		if out != "" {
+			out += styleDim.Render(" · subagent")
+		} else {
+			out = styleDim.Render("subagent")
+		}
+	}
+	return out
 }
 
 func lineStat(ins, del int) string {

@@ -251,6 +251,9 @@ h1 .mono { font-size: .87em; }
   font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--color-surface); padding: 12px 14px; border-radius: var(--radius-sm); line-height: 1.5;
 }
+.detail-out { margin-top: 16px; }
+.detail-out > .lbl { margin-bottom: 6px; }
+.detail-out pre.err-out { border-left: 3px solid var(--color-del); background: var(--color-del-soft); }
 .detail-body dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 16px; margin-top: 16px; font-family: var(--font-mono); font-size: var(--text-sm); }
 .detail-body dt { color: var(--color-muted); }
 

@@ -76,6 +76,8 @@ type actionJSON struct {
 	Failed     bool   `json:"failed"`
 	ExitCode   *int   `json:"exit_code"`
 	DurationMs int64  `json:"duration_ms"`
+	Output     string `json:"output,omitempty"`
+	Subagent   string `json:"subagent,omitempty"`
 }
 
 type stepJSON struct {
@@ -189,7 +191,8 @@ func toDetail(r *report.Report, verbose bool) detailJSON {
 		}
 		if a := row.Action; a != nil {
 			j.Action = &actionJSON{Seq: a.Seq, Agent: a.Agent, Kind: a.Kind, Tool: a.Tool, Summary: a.Summary,
-				Path: a.Path, Failed: a.Failed, ExitCode: a.ExitCode, DurationMs: a.Duration.Milliseconds()}
+				Path: a.Path, Failed: a.Failed, ExitCode: a.ExitCode, DurationMs: a.Duration.Milliseconds(),
+				Output: a.Output, Subagent: a.Subagent}
 		}
 		d.Timeline = append(d.Timeline, j)
 	}

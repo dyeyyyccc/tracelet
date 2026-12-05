@@ -172,6 +172,32 @@ func printTimeline(r *report.Report, verbose bool) {
 			line += strings.Repeat(" ", width-runeLen(texts[i])) + "  " + note
 		}
 		fmt.Println(line)
+		if row.Action != nil && row.Action.Failed && row.Action.Output != "" {
+			printFailureSnippet(row.Action.Output, row.Action.ExitCode != nil)
+		}
+	}
+}
+
+// printFailureSnippet prints up to 3 lines of a failed action's output below
+// its timeline row so the reason for a failure is visible at a glance.
+func printFailureSnippet(out string, hasExitCode bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if hasExitCode && len(lines) > 1 && strings.HasPrefix(lines[0], "Exit code ") {
+		lines = lines[1:]
+	}
+	const maxLines = 3
+	shown := 0
+	for _, l := range lines {
+		l = strings.TrimRight(l, "\r")
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if shown == maxLines {
+			fmt.Printf("                      %s\n", dim("… (open in `tracelet tui` or `tracelet view` for full output)"))
+			return
+		}
+		fmt.Printf("                      %s\n", dim(truncate(l, 100)))
+		shown++
 	}
 }
 
@@ -197,11 +223,25 @@ func rowLabel(row report.Row) string {
 }
 
 func rowNote(row report.Row) string {
-	switch {
-	case row.IsFile():
+	if row.IsFile() {
 		return lineStat(row.Event.Insertions, row.Event.Deletions)
-	case row.Kind == transcript.Command:
-		return commandResult(row.Action.ExitCode, row.Action.Failed, row.Action.Duration)
 	}
-	return ""
+	if row.Action == nil {
+		return ""
+	}
+	var out string
+	switch {
+	case row.Kind == transcript.Command:
+		out = commandResult(row.Action.ExitCode, row.Action.Failed, row.Action.Duration)
+	case row.Action.Failed:
+		out = red("✗ failed")
+	}
+	if row.Action.Subagent != "" {
+		if out != "" {
+			out += dim(" · subagent")
+		} else {
+			out = dim("subagent")
+		}
+	}
+	return out
 }

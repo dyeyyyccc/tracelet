@@ -70,8 +70,15 @@ func writeJSONL(t *testing.T, path string, records []map[string]any, trailing st
 }
 
 func TestClaudeCodeParse(t *testing.T) {
+	sidechainPrompt := userPrompt(69, "subagent handoff prompt")
+	sidechainPrompt["isSidechain"] = true
+	sidechainPrompt["agentId"] = "agent-abc"
 	sidechain := assistant(70, "m-side", 7, toolUse("t-side", "Bash", map[string]any{"command": "ls"}))
 	sidechain["isSidechain"] = true
+	sidechain["agentId"] = "agent-abc"
+	sidechainResult := toolResult(72, "t-side", true, "Exit code 2\nls: missing")
+	sidechainResult["isSidechain"] = true
+	sidechainResult["agentId"] = "agent-abc"
 
 	records := []map[string]any{
 		// Before the window: ignored, but its cost is the baseline.
@@ -94,7 +101,9 @@ func TestClaudeCodeParse(t *testing.T) {
 		toolResult(12, "t5", true, "Permission denied by policy"),
 		userPrompt(13, "<command-name>/clear</command-name>"),
 		userPrompt(14, "system reminder", map[string]any{"isMeta": true}),
-		sidechain, // counts toward usage, not actions
+		sidechainPrompt, // synthetic handoff prompt: skipped
+		sidechain,       // tool call tagged with subagent + counts toward usage
+		sidechainResult, // attaches exit code, duration and failure output
 		costState(111, 0.90),
 
 		// After the window: ignored.
@@ -112,6 +121,9 @@ func TestClaudeCodeParse(t *testing.T) {
 	var got []string
 	for _, a := range tr.Actions {
 		s := a.Kind + " " + a.Summary
+		if a.Subagent != "" {
+			s += " subagent=" + a.Subagent
+		}
 		if a.Failed {
 			s += " FAILED"
 		}
@@ -127,12 +139,25 @@ func TestClaudeCodeParse(t *testing.T) {
 		"command go test ./... exit=0",
 		"search Grep Login",
 		"command rm -rf / FAILED", // failed without an exit code
+		"command ls subagent=agent-abc FAILED exit=2",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("actions:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if d := tr.Actions[1].Duration; d != 3*time.Second {
 		t.Errorf("command duration = %v, want 3s", d)
+	}
+	if tr.Actions[1].Output != "Exit code 1\n--- FAIL: TestLogin" {
+		t.Errorf("failed command output = %q", tr.Actions[1].Output)
+	}
+	if tr.Actions[3].Output != "" {
+		t.Errorf("passing command should not store output, got %q", tr.Actions[3].Output)
+	}
+	if tr.Actions[5].Output != "Permission denied by policy" {
+		t.Errorf("policy failure output = %q", tr.Actions[5].Output)
+	}
+	if tr.Actions[6].Output != "Exit code 2\nls: missing" || tr.Actions[6].Duration != 2*time.Second {
+		t.Errorf("subagent action = %+v", tr.Actions[6])
 	}
 	if tr.Actions[2].Path != "internal/auth/login.go" {
 		t.Errorf("edit path not repo-relative: %q", tr.Actions[2].Path)
@@ -217,6 +242,43 @@ func TestClaudeCodeFindAndCollect(t *testing.T) {
 	}
 	if len(ts) != 1 || ts[0].File != fresh || ts[0].Actions[0].Summary != "fresh" {
 		t.Errorf("want only the fresh transcript, got %d", len(ts))
+	}
+
+	// Subagent transcript in projects/<proj>/<sess>/subagents/*.jsonl is also collected.
+	sub := filepath.Join(dir, "projects", "-work-app", "new", "subagents", "agent-1.jsonl")
+	subRec := assistant(5, "ms1", 5, toolUse("ts1", "Read", map[string]any{"file_path": repo + "/a.go"}))
+	subRec["isSidechain"] = true
+	writeJSONL(t, sub, []map[string]any{subRec}, "")
+	os.Chtimes(sub, t0.Add(time.Minute), t0.Add(time.Minute))
+
+	ts, errs = Collect(win, ClaudeCode{ConfigDir: dir})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if len(ts) != 2 {
+		t.Fatalf("want main + subagent transcripts, got %d", len(ts))
+	}
+	if ts[1].Actions[0].Subagent != "subagent" || ts[1].Actions[0].Path != "a.go" {
+		t.Errorf("subagent file action = %+v", ts[1].Actions[0])
+	}
+}
+
+func TestTruncateOutput(t *testing.T) {
+	short := "  one line  \n"
+	if got := truncateOutput(short); got != "one line" {
+		t.Errorf("short = %q", got)
+	}
+
+	// Oversized output preserves both head and tail within maxOutputBytes.
+	head := "Exit code 1\n" + strings.Repeat("h", 2000) + "\n"
+	mid := strings.Repeat("m", 5000) + "\n"
+	tail := strings.Repeat("t", 2000) + "\nFAIL: final summary"
+	got := truncateOutput(head + mid + tail)
+	if len(got) > maxOutputBytes {
+		t.Errorf("truncated length %d > %d", len(got), maxOutputBytes)
+	}
+	if !strings.HasPrefix(got, "Exit code 1\n") || !strings.HasSuffix(got, "FAIL: final summary") || !strings.Contains(got, "… (truncated) …") {
+		t.Errorf("unexpected truncation: prefix=%q suffix=%q", got[:min(30, len(got))], got[max(0, len(got)-30):])
 	}
 }
 

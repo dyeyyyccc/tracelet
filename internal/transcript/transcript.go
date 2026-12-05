@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Action kinds.
@@ -34,6 +35,8 @@ type Action struct {
 	Failed   bool          // the tool reported an error
 	ExitCode *int          // for commands, when known
 	Duration time.Duration // from call to result, when known
+	Output   string        // bounded output snippet (e.g. error output from a failed call)
+	Subagent string        // non-empty when the action came from a subagent / sidechain
 }
 
 // Usage is token usage summed over a session.
@@ -152,4 +155,49 @@ func firstLine(s string, n int) string {
 		s = string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+const maxOutputBytes = 4096
+
+// truncateOutput trims whitespace and bounds s to maxOutputBytes, keeping
+// both the beginning and the end so error headers and final summaries survive.
+func truncateOutput(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxOutputBytes {
+		return s
+	}
+	const sep = "\n… (truncated) …\n"
+	headMax := 1536
+	tailMax := maxOutputBytes - headMax - len(sep)
+
+	head := cutUTF8Prefix(s, headMax)
+	if nl := strings.LastIndexByte(head, '\n'); nl > headMax/2 {
+		head = head[:nl]
+	}
+	tail := cutUTF8Suffix(s, tailMax)
+	if nl := strings.IndexByte(tail, '\n'); nl >= 0 && nl < tailMax/2 {
+		tail = tail[nl+1:]
+	}
+	return head + sep + tail
+}
+
+func cutUTF8Prefix(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
+}
+
+func cutUTF8Suffix(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
 }

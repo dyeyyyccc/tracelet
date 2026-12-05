@@ -509,19 +509,20 @@ function rowProps(r: Row, totalMs: number, selected: boolean): TimelineRowProps 
     return { time, kindLabel: r.kind, text: r.step.path, detail: deltaText(r.step.insertions, r.step.deletions), kind: r.kind as TimelineRowProps['kind'], mark, selected };
   }
   const a = r.action!;
+  const withSubagent = (d: string) => (a.subagent ? [d, 'subagent'].filter(Boolean).join(' · ') : d);
   switch (a.kind) {
     case 'prompt':
-      return { time, kindLabel: 'prompt', text: `“${oneLine(a.summary)}”`, detail: '', kind: 'prompt', mark, selected, title: a.summary };
+      return { time, kindLabel: 'prompt', text: `“${oneLine(a.summary)}”`, detail: withSubagent(''), kind: 'prompt', mark, selected, title: a.summary };
     case 'command': {
       const failed = a.failed || (a.exit_code !== null && a.exit_code !== 0);
       const dur = a.duration_ms > 0 ? duration(a.duration_ms) : '';
       const detail = failed
         ? ['✗', a.exit_code !== null ? `exit ${a.exit_code}` : 'failed', dur && `· ${dur}`].filter(Boolean).join(' ')
         : ['✓', dur].filter(Boolean).join(' ');
-      return { time, kindLabel: 'ran', text: oneLine(a.summary), detail, kind: failed ? 'fail' : 'pass', mark, selected, title: a.summary };
+      return { time, kindLabel: 'ran', text: oneLine(a.summary), detail: withSubagent(detail), kind: failed ? 'fail' : 'pass', mark, selected, title: a.summary };
     }
     default:
-      return { time, kindLabel: a.kind === 'tool' ? a.tool || 'tool' : a.kind, text: oneLine(a.summary || a.path), detail: a.failed ? '✗' : '', kind: a.failed ? 'fail' : 'tool', mark, selected, title: a.summary };
+      return { time, kindLabel: a.kind === 'tool' ? a.tool || 'tool' : a.kind, text: oneLine(a.summary || a.path), detail: withSubagent(a.failed ? '✗' : ''), kind: a.failed ? 'fail' : 'tool', mark, selected, title: a.summary };
   }
 }
 
@@ -530,10 +531,13 @@ function actionDetail(r: Row): HTMLElement[] {
   const label = a.kind === 'command' ? 'Command' : a.kind === 'prompt' ? 'Prompt' : a.kind === 'tool' ? a.tool || 'Tool call' : a.kind;
   const facts: [string, string][] = [];
   if (a.agent) facts.push(['agent', a.agent]);
+  if (a.subagent) facts.push(['subagent', a.subagent]);
   if (a.tool && a.kind !== 'tool') facts.push(['tool', a.tool]);
   if (a.path) facts.push(['path', a.path]);
   if (a.kind === 'command' || a.exit_code !== null) {
     facts.push(['exit', a.exit_code !== null ? String(a.exit_code) : a.failed ? 'failed' : '—']);
+  } else if (a.failed) {
+    facts.push(['result', 'failed']);
   }
   if (a.duration_ms > 0) facts.push(['duration', duration(a.duration_ms)]);
   return [
@@ -545,6 +549,14 @@ function actionDetail(r: Row): HTMLElement[] {
         'div',
         { class: 'detail-body' },
         h('pre', null, a.summary || '(empty)'),
+        a.output
+          ? h(
+              'div',
+              { class: 'detail-out' },
+              h('div', { class: 'lbl' }, a.failed ? 'Error output' : 'Output'),
+              h('pre', { class: a.failed ? 'err-out' : undefined }, a.output),
+            )
+          : null,
         facts.length ? h('dl', null, facts.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])) : null,
       ),
     ),

@@ -8,15 +8,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
 // EventsEnv names the file tracelet creates for each session. Any agent,
 // wrapper or hook can append one JSON object per line to it:
 //
-//	{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200}
+//	{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"output":"FAIL TestLogin"}
 //	{"kind":"prompt","summary":"fix the login bug"}
-//	{"kind":"edit","path":"internal/auth/login.go"}
+//	{"kind":"edit","path":"internal/auth/login.go","subagent":"reviewer"}
 //	{"model":"some-model","input_tokens":1200,"output_tokens":300,"cost_usd":0.004}
 //
 // Fields (all optional):
@@ -28,6 +29,8 @@ import (
 //	tool, summary, path what happened (path may be absolute or repo-relative)
 //	failed, exit_code   outcome; exit_code != 0 implies failed
 //	duration_ms         how long it took
+//	output              bounded output snippet (e.g. stderr on failure)
+//	subagent            subagent name/ID when the action came from a subagent
 //	model               model used; tokens and cost below are added up
 //	input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
 //
@@ -61,6 +64,8 @@ type eventLine struct {
 	Failed     bool       `json:"failed"`
 	ExitCode   *int       `json:"exit_code"`
 	DurationMs int64      `json:"duration_ms"`
+	OutputText string     `json:"output"`
+	Subagent   string     `json:"subagent"`
 	Model      string     `json:"model"`
 	Input      int64      `json:"input_tokens"`
 	Output     int64      `json:"output_tokens"`
@@ -131,6 +136,8 @@ func (e Events) apply(ev eventLine, w Window, t *Transcript, models map[string]b
 		At: w.End, Kind: ev.Kind, Tool: ev.Tool, Summary: firstLine(ev.Summary, 500),
 		Path: w.RelPath(ev.Path), Failed: ev.Failed, ExitCode: ev.ExitCode,
 		Duration: time.Duration(ev.DurationMs) * time.Millisecond,
+		Output:   truncateOutput(ev.OutputText),
+		Subagent: strings.TrimSpace(ev.Subagent),
 	}
 	if ev.At != nil {
 		a.At = *ev.At
