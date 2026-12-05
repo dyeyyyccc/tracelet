@@ -240,15 +240,27 @@ func (m Model) viewDetail() string {
 	}
 
 	var body []string
-	switch m.tab {
-	case tabTimeline:
-		body = m.timelineLines()
-	case tabFiles:
-		body = m.fileLines()
-	case tabRules:
-		body = m.ruleLines()
-	default:
-		body = m.loopLines()
+	split := m.splitActive()
+	if split {
+		leftW, rightW := m.splitWidths()
+		var left []string
+		if m.tab == tabTimeline {
+			left = m.timelineLines(leftW)
+		} else {
+			left = m.fileLines(leftW)
+		}
+		body = m.joinSplit(left, m.previewLines(rightW), leftW, rightW)
+	} else {
+		switch m.tab {
+		case tabTimeline:
+			body = m.timelineLines(m.width)
+		case tabFiles:
+			body = m.fileLines(m.width)
+		case tabRules:
+			body = m.ruleLines()
+		default:
+			body = m.loopLines()
+		}
 	}
 	lines = append(lines, body...)
 	for len(lines) < m.height-1 {
@@ -259,14 +271,93 @@ func (m Model) viewDetail() string {
 	if m.verbose {
 		verbose = "on"
 	}
-	help := map[tab]string{
-		tabTimeline: "↑↓ move · enter diff/details · d full diff · v all tools: " + verbose + " · tab switch · esc back",
-		tabFiles:    "↑↓ move · enter file diff · d full diff · tab switch · esc back",
-		tabRules:    "↑↓ move · enter jump to timeline · tab switch · esc back",
-		tabLoops:    "↑↓ move · enter jump to timeline · tab switch · esc back",
-	}[m.tab]
+	var help string
+	switch m.tab {
+	case tabTimeline:
+		if split {
+			help = "↑↓ move · J/K scroll preview · enter full · d full diff · p preview · v all tools: " + verbose + " · tab switch · esc back"
+		} else {
+			help = "↑↓ move · enter diff/details · d full diff · p preview · v all tools: " + verbose + " · tab switch · esc back"
+		}
+	case tabFiles:
+		if split {
+			help = "↑↓ move · J/K scroll preview · enter full · d full diff · p preview · tab switch · esc back"
+		} else {
+			help = "↑↓ move · enter file diff · d full diff · p preview · tab switch · esc back"
+		}
+	case tabRules:
+		help = "↑↓ move · enter jump to timeline · tab switch · esc back"
+	default:
+		help = "↑↓ move · enter jump to timeline · tab switch · esc back"
+	}
 	lines = append(lines, m.footer(help))
 	return m.fit(lines)
+}
+
+// joinSplit renders left and right panes side by side, separated by a dim
+// vertical rule, spanning exactly bodyHeight() lines.
+func (m Model) joinSplit(left, right []string, leftW, rightW int) []string {
+	h := max(1, m.bodyHeight())
+	sep := " " + styleDim.Render("│") + " "
+	out := make([]string, h)
+	for i := 0; i < h; i++ {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = fitWidth(l, leftW) + sep + ansi.Truncate(r, rightW, "…")
+	}
+	return out
+}
+
+func fitWidth(s string, w int) string {
+	s = ansi.Truncate(s, w, "…")
+	if pad := w - lipgloss.Width(s); pad > 0 {
+		s += strings.Repeat(" ", pad)
+	}
+	return s
+}
+
+func (m Model) previewLines(rightW int) []string {
+	h := max(1, m.bodyHeight())
+	title := m.previewTitle
+	if title == "" {
+		title = "preview"
+	}
+	var pct string
+	if !m.previewLoading && m.previewErr == "" && m.previewKey != "" && m.previewVP.TotalLineCount() > m.previewVP.Height() {
+		pct = styleDim.Render(fmt.Sprintf("%3.0f%%", m.previewVP.ScrollPercent()*100))
+	}
+	header := styleBold.Render(title)
+	if pct != "" {
+		pctW := lipgloss.Width(pct)
+		maxTitle := rightW - pctW - 2
+		if maxTitle >= 1 {
+			t := ansi.Truncate(title, maxTitle, "…")
+			header = styleBold.Render(t)
+			if gap := rightW - lipgloss.Width(header) - pctW; gap >= 1 {
+				header += strings.Repeat(" ", gap) + pct
+			}
+		}
+	}
+	lines := []string{header}
+	switch {
+	case m.previewLoading:
+		lines = append(lines, styleDim.Render("loading…"))
+	case m.previewErr != "":
+		lines = append(lines, styleRed.Render("error: "+m.previewErr))
+	case m.previewKey == "":
+		lines = append(lines, styleDim.Render("select a step or action to preview"))
+	default:
+		lines = append(lines, strings.Split(m.previewVP.View(), "\n")...)
+	}
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	return lines
 }
 
 func mark(sev loops.Severity) string {
@@ -281,7 +372,7 @@ func mark(sev loops.Severity) string {
 
 func (m Model) bodyHeight() int { return m.height - detailChrome }
 
-func (m Model) timelineLines() []string {
+func (m Model) timelineLines(paneW int) []string {
 	if len(m.rows) == 0 {
 		if m.rep.Session.Running() {
 			return []string{"", styleDim.Render("  Recording. Steps appear here as the agent works.")}
@@ -294,7 +385,11 @@ func (m Model) timelineLines() []string {
 	for _, row := range m.rows {
 		textW = max(textW, len([]rune(rowText(row))))
 	}
-	textW = min(textW, max(10, m.width-3-8-2-8-2-2-18))
+	noteReserve := 18
+	if paneW < m.width {
+		noteReserve = 10
+	}
+	textW = min(textW, max(10, paneW-3-8-2-8-2-2-noteReserve))
 
 	top, end := window(m.cur[tabTimeline], len(m.rows), m.bodyHeight())
 	var out []string
@@ -456,7 +551,7 @@ func lineStat(ins, del int) string {
 	return styleGreen.Render(fmt.Sprintf("+%d", ins)) + " " + styleRed.Render(fmt.Sprintf("-%d", del))
 }
 
-func (m Model) fileLines() []string {
+func (m Model) fileLines(paneW int) []string {
 	files := m.rep.Files
 	if len(files) == 0 {
 		return []string{"", styleDim.Render("  No files changed.")}
@@ -466,7 +561,11 @@ func (m Model) fileLines() []string {
 	for _, f := range files {
 		pathW = max(pathW, len([]rune(f.Path)))
 	}
-	pathW = min(pathW, max(10, m.width-40))
+	reserve := 40
+	if paneW < m.width {
+		reserve = 24
+	}
+	pathW = min(pathW, max(10, paneW-reserve))
 	top, end := window(m.cur[tabFiles], len(files), m.bodyHeight())
 	var out []string
 	for i := top; i < end; i++ {

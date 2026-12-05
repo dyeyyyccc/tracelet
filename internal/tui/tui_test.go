@@ -386,3 +386,79 @@ func TestTitleBarTruncatesLongContext(t *testing.T) {
 		t.Fatalf("narrow title bar missing brand: %q", got)
 	}
 }
+
+func TestSplitPaneLivePreview(t *testing.T) {
+	st, repo := fixture(t)
+	d := newDriver(t, st, repo, 2)
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 24})
+
+	// Wide terminal opens split preview automatically on the selected prompt.
+	d.expect("│", "prompt", "fix the bug")
+
+	// Moving to a file step updates the right-hand preview with its diff.
+	d.key("j")
+	d.expect("│", "step 1 · modified a.go", "--- a/a.go", "-two", "+TWO")
+
+	// Moving to a command updates the right-hand preview with action details.
+	d.key("j")
+	d.expect("│", "command", "subagent   helper-1", "--- FAIL: TestA")
+
+	// Switching to Files previews the session diff for the selected file.
+	d.key("tab")
+	d.expect("│", "session diff · a.go", "(no changes)")
+
+	// p toggles split preview off and back on.
+	d.key("p")
+	if strings.Contains(d.screen(), "│") {
+		t.Fatalf("expected split preview off after p:\n%s", d.screen())
+	}
+	d.key("p")
+	d.expect("│", "session diff · a.go", "(no changes)")
+
+	// enter still opens the full-screen diff, and esc returns to the split detail view.
+	d.key("enter")
+	if strings.Contains(d.screen(), "│") {
+		t.Fatalf("full-screen diff should not show split divider:\n%s", d.screen())
+	}
+	d.expect("session diff · a.go")
+	d.key("esc")
+	d.expect("│", "session diff · a.go")
+}
+
+func TestSplitPaneToggleAndScroll(t *testing.T) {
+	st, repo := fixture(t)
+	d := newDriver(t, st, repo, 2) // 100 cols: below auto-split threshold
+	if strings.Contains(d.screen(), "│") {
+		t.Fatalf("100-col terminal should start single-pane:\n%s", d.screen())
+	}
+
+	// Manual toggle works down to 80 columns.
+	d.key("p")
+	d.expect("│", "prompt", "fix the bug")
+
+	// Below 80 columns, split hides cleanly and p reports the minimum width.
+	d.send(tea.WindowSizeMsg{Width: 70, Height: 20})
+	if strings.Contains(d.screen(), "│") {
+		t.Fatalf("70-col terminal should disable split preview:\n%s", d.screen())
+	}
+	d.key("p")
+	d.expect("at least 80 columns")
+
+	// Resizing wide activates split; J/K scroll the preview without moving list cursor.
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 12})
+	d.key("j") // select a.go step
+	d.expect("│", "step 1 · modified a.go")
+	leftOf := func(line string) string { l, _, _ := strings.Cut(line, "│"); return l }
+	beforeLeft, beforeLine := leftOf(d.selected()), d.selected()
+	d.key("J")
+	if leftOf(d.selected()) != beforeLeft {
+		t.Fatalf("J should not move list cursor: before=%q after=%q", beforeLeft, leftOf(d.selected()))
+	}
+	if d.selected() == beforeLine {
+		t.Fatalf("J should scroll the preview pane: still %q", d.selected())
+	}
+	d.key("K")
+	if d.selected() != beforeLine {
+		t.Fatalf("K should scroll preview back: got %q, want %q", d.selected(), beforeLine)
+	}
+}
