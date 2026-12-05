@@ -66,12 +66,27 @@ func (m Model) fit(lines []string) string {
 }
 
 func (m Model) titleBar(context, right string) string {
-	left := styleBrand.Render(" tracelet ") + "  " + context
-	gap := m.width - 1 - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 1 {
-		return left
+	prefix := styleBrand.Render(" tracelet ") + "  "
+	if right == "" {
+		return prefix + context
 	}
-	return left + strings.Repeat(" ", gap) + right
+	avail := m.width - 1
+	prefixW := lipgloss.Width(prefix)
+	rightW := lipgloss.Width(right)
+	gap := avail - prefixW - lipgloss.Width(context) - rightW
+	if gap < 1 {
+		// Keep the right-side status visible by truncating the middle context.
+		maxCtx := avail - prefixW - rightW - 2
+		if maxCtx < 1 {
+			return prefix + context
+		}
+		context = ansi.Truncate(context, maxCtx, "…")
+		gap = avail - prefixW - lipgloss.Width(context) - rightW
+		if gap < 1 {
+			return prefix + context
+		}
+	}
+	return prefix + context + strings.Repeat(" ", gap) + right
 }
 
 func (m Model) footer(help string) string {

@@ -363,3 +363,26 @@ func TestOpeningAnotherSessionResetsCursors(t *testing.T) {
 	d.expect("Session #1", "Timeline (0)")
 	d.key("j", "enter", "tab", "enter") // must not panic on stale cursors
 }
+
+func TestTitleBarTruncatesLongContext(t *testing.T) {
+	m := Model{width: 60}
+	longRepo := "~/very/deeply/nested/workspace/directory/that/exceeds/the/terminal/width"
+	right := styleDim.Render("2 sessions ")
+
+	got := ansi.Strip(m.titleBar(longRepo, right))
+	if !strings.Contains(got, "2 sessions") {
+		t.Fatalf("right-side status dropped:\n%q", got)
+	}
+	if !strings.Contains(got, "…") {
+		t.Fatalf("expected long context to be truncated:\n%q", got)
+	}
+	if w := ansi.StringWidth(got); w > m.width-1 {
+		t.Fatalf("title bar width %d exceeds limit %d: %q", w, m.width-1, got)
+	}
+
+	// Ultra-narrow terminal where brand + right alone cannot fit still renders without panicking.
+	narrow := Model{width: 20}
+	if got := ansi.Strip(narrow.titleBar(longRepo, right)); !strings.Contains(got, "tracelet") {
+		t.Fatalf("narrow title bar missing brand: %q", got)
+	}
+}
