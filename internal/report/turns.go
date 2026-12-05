@@ -114,6 +114,11 @@ func (r *Report) Turns() []Turn {
 					turns[i].EndedAt = end
 				}
 			}
+			if r.Session.Running() {
+				if now := time.Now(); now.After(turns[i].EndedAt) {
+					turns[i].EndedAt = now
+				}
+			}
 		}
 	}
 

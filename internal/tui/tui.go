@@ -59,6 +59,7 @@ const (
 const (
 	splitAutoWidth      = 120 // enable split preview automatically at or above this width
 	splitMinManualWidth = 80  // minimum width when toggled on manually with 'p'
+	maxPreviewCache     = 64  // bound cached raw diffs per session
 )
 
 // refreshEvery is how often the session list reloads, so sessions recorded
@@ -99,6 +100,7 @@ type Model struct {
 	previewLoading bool
 	previewErr     string
 	previewCache   map[string]string // previewKey -> raw diff body
+	previewOrder   []string          // insertion order for FIFO cache eviction
 
 	// diff screen
 	vp        viewport.Model
@@ -224,6 +226,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.turns = m.rep.Turns()
 		m.tab, m.cur = tabTimeline, [numTabs]int{}
 		m.previewCache = map[string]string{}
+		m.previewOrder = nil
 		m.previewKey, m.previewTitle, m.previewErr, m.previewLoading = "", "", "", false
 		if m.rep.Session.Running() {
 			m.cur[tabTimeline] = max(0, len(m.rows)-1) // follow the newest step
@@ -253,10 +256,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case previewMsg:
 		if msg.err == nil && msg.key != "" {
-			if m.previewCache == nil {
-				m.previewCache = map[string]string{}
-			}
-			m.previewCache[msg.key] = msg.body
+			m.cachePreview(msg.key, msg.body)
 		}
 		if msg.key != m.previewKey {
 			return m, nil // selection moved while loading
@@ -437,6 +437,15 @@ func (m Model) applyRefresh(msg reportMsg) (tea.Model, tea.Cmd) {
 		if strings.HasPrefix(k, "file:") {
 			delete(m.previewCache, k)
 		}
+	}
+	if len(m.previewOrder) > 0 {
+		kept := m.previewOrder[:0]
+		for _, k := range m.previewOrder {
+			if _, ok := m.previewCache[k]; ok {
+				kept = append(kept, k)
+			}
+		}
+		m.previewOrder = kept
 	}
 	if strings.HasPrefix(m.previewKey, "file:") || strings.HasPrefix(m.previewKey, "action:") || strings.HasPrefix(m.previewKey, "turn:") {
 		m.previewKey = ""
@@ -657,6 +666,23 @@ func (m Model) syncPreview() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m *Model) cachePreview(key, body string) {
+	if m.previewCache == nil {
+		m.previewCache = map[string]string{}
+	}
+	if _, exists := m.previewCache[key]; exists {
+		m.previewCache[key] = body
+		return
+	}
+	for len(m.previewCache) >= maxPreviewCache && len(m.previewOrder) > 0 {
+		evict := m.previewOrder[0]
+		m.previewOrder = m.previewOrder[1:]
+		delete(m.previewCache, evict)
+	}
+	m.previewCache[key] = body
+	m.previewOrder = append(m.previewOrder, key)
 }
 
 func (m Model) loadPreviewDiff(key, title string, fetch func() (string, error)) (tea.Model, tea.Cmd) {

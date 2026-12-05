@@ -119,6 +119,11 @@ type ccBlock struct {
 
 var exitCodeRe = regexp.MustCompile(`^Exit code (\d+)`)
 
+type msgUsage struct {
+	usage     Usage
+	actionIdx int // index in t.Actions where usage is attached, or -1 if not yet attached
+}
+
 // Parse implements Reader.
 func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 	f, err := os.Open(file)
@@ -128,18 +133,21 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 	defer f.Close()
 
 	t := &Transcript{Agent: c.Agent(), File: file}
-	repoRef := jsonPath(w.Repo)
+	repoRefs := [][]byte{jsonPath(w.Repo)}
+	if real := resolvePath(w.Repo); real != "" && real != w.Repo {
+		repoRefs = append(repoRefs, jsonPath(real))
+	}
+	fileSub := fileSubagent(file)
 	var (
-		matched      bool      // the file touched this repo during the window
-		lastTS       time.Time // latest timestamp seen so far, by file position
-		seenMsg      = map[string]bool{}
-		pendingUsage = map[string]Usage{} // msg ID -> usage awaiting its first emitted action
-		models       = map[string]bool{}
-		pending      = map[string]int{} // tool_use id -> index in t.Actions
-		costBase     = map[int64]float64{}
-		costLast     = map[int64]float64{}
-		costFound    bool
-		lastAction   = -1 // index of latest assistant action in t.Actions (for cost deltas)
+		matched    bool      // the file touched this repo during the window
+		lastTS     time.Time // latest timestamp seen so far, by file position
+		msgUsages  = map[string]*msgUsage{}
+		models     = map[string]bool{}
+		pending    = map[string]int{} // tool_use id -> index in t.Actions
+		costBase   = map[int64]float64{}
+		costLast   = map[int64]float64{}
+		costFound  bool
+		lastAction = -1 // index of latest assistant action in t.Actions (for cost deltas)
 	)
 
 	handle := func(rec *ccRecord) {
@@ -177,10 +185,19 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 			// One file is one agent session. It belongs to this tracelet
 			// session if, during the window, it ran in the repo or touched
 			// it, e.g. `cd /repo && go test` from a parent folder.
-			if !matched && (w.InRepo(rec.Cwd) || mentions(rec.Message, repoRef)) {
-				matched = true
+			if !matched {
+				if w.InRepo(rec.Cwd) {
+					matched = true
+				} else {
+					for _, ref := range repoRefs {
+						if mentions(rec.Message, ref) {
+							matched = true
+							break
+						}
+					}
+				}
 			}
-			c.record(rec, ts, w, t, seenMsg, pendingUsage, models, pending, &lastAction)
+			c.record(rec, ts, w, t, fileSub, msgUsages, models, pending, &lastAction)
 		}
 	}
 
@@ -223,7 +240,7 @@ func (c ClaudeCode) Parse(file string, w Window) (*Transcript, error) {
 }
 
 func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
-	seenMsg map[string]bool, pendingUsage map[string]Usage, models map[string]bool, pending map[string]int, lastAction *int) {
+	fileSub string, msgUsages map[string]*msgUsage, models map[string]bool, pending map[string]int, lastAction *int) {
 
 	var msg ccMessage
 	if json.Unmarshal(rec.Message, &msg) != nil {
@@ -234,30 +251,50 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 		if msg.Model != "" && !strings.HasPrefix(msg.Model, "<") { // skip "<synthetic>"
 			models[msg.Model] = true
 		}
-		if msg.Usage != nil && msg.ID != "" && !seenMsg[msg.ID] {
-			seenMsg[msg.ID] = true
+		if msg.Usage != nil && msg.ID != "" {
 			u := Usage{Input: msg.Usage.Input, Output: msg.Usage.Output,
 				CacheRead: msg.Usage.CacheRead, CacheWrite: msg.Usage.CacheWrite}
-			t.Usage.Add(u)
-			if u.Total() > 0 {
-				pendingUsage[msg.ID] = u
+			if mu, ok := msgUsages[msg.ID]; ok {
+				next := Usage{
+					Input:      max(mu.usage.Input, u.Input),
+					Output:     max(mu.usage.Output, u.Output),
+					CacheRead:  max(mu.usage.CacheRead, u.CacheRead),
+					CacheWrite: max(mu.usage.CacheWrite, u.CacheWrite),
+				}
+				t.Usage.Add(Usage{
+					Input:      next.Input - mu.usage.Input,
+					Output:     next.Output - mu.usage.Output,
+					CacheRead:  next.CacheRead - mu.usage.CacheRead,
+					CacheWrite: next.CacheWrite - mu.usage.CacheWrite,
+				})
+				mu.usage = next
+				if mu.actionIdx >= 0 && mu.actionIdx < len(t.Actions) {
+					a := &t.Actions[mu.actionIdx]
+					a.InputTokens = next.Input
+					a.OutputTokens = next.Output
+					a.CacheReadTokens = next.CacheRead
+					a.CacheWriteTokens = next.CacheWrite
+				}
+			} else {
+				t.Usage.Add(u)
+				msgUsages[msg.ID] = &msgUsage{usage: u, actionIdx: -1}
 			}
 		}
 		var blocks []ccBlock
 		if json.Unmarshal(msg.Content, &blocks) != nil {
 			return
 		}
-		sub := subagentLabel(rec)
-		attachUsage := func(a *Action) {
+		sub := subagentLabel(rec, fileSub)
+		attachUsage := func(a *Action, idx int) {
 			if msg.ID == "" {
 				return
 			}
-			if u, ok := pendingUsage[msg.ID]; ok {
-				a.InputTokens = u.Input
-				a.OutputTokens = u.Output
-				a.CacheReadTokens = u.CacheRead
-				a.CacheWriteTokens = u.CacheWrite
-				delete(pendingUsage, msg.ID)
+			if mu := msgUsages[msg.ID]; mu != nil && mu.actionIdx < 0 {
+				a.InputTokens = mu.usage.Input
+				a.OutputTokens = mu.usage.Output
+				a.CacheReadTokens = mu.usage.CacheRead
+				a.CacheWriteTokens = mu.usage.CacheWrite
+				mu.actionIdx = idx
 			}
 		}
 		for _, b := range blocks {
@@ -265,22 +302,25 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 			case "tool_use":
 				a := toolAction(b, ts, w)
 				a.Subagent = sub
-				attachUsage(&a)
-				pending[b.ID] = len(t.Actions)
-				*lastAction = len(t.Actions)
+				idx := len(t.Actions)
+				attachUsage(&a, idx)
+				pending[b.ID] = idx
+				*lastAction = idx
 				t.Actions = append(t.Actions, a)
 			case "text":
 				if txt := strings.TrimSpace(b.Text); txt != "" {
 					a := Action{At: ts, Kind: Reply, Summary: firstLine(txt, 200), Output: truncateOutput(txt), Subagent: sub}
-					attachUsage(&a)
-					*lastAction = len(t.Actions)
+					idx := len(t.Actions)
+					attachUsage(&a, idx)
+					*lastAction = idx
 					t.Actions = append(t.Actions, a)
 				}
 			case "thinking":
 				if txt := strings.TrimSpace(b.Thinking); txt != "" {
 					a := Action{At: ts, Kind: Thought, Summary: firstLine(txt, 200), Output: truncateOutput(txt), Subagent: sub}
-					attachUsage(&a)
-					*lastAction = len(t.Actions)
+					idx := len(t.Actions)
+					attachUsage(&a, idx)
+					*lastAction = idx
 					t.Actions = append(t.Actions, a)
 				}
 			}
@@ -294,9 +334,10 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 	if rec.IsMeta {
 		return
 	}
+	isSub := rec.IsSidechain || fileSub != ""
 	var text string
 	if json.Unmarshal(msg.Content, &text) == nil {
-		if !rec.IsSidechain {
+		if !isSub {
 			if p := promptText(text); p != "" {
 				t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
 			}
@@ -310,7 +351,7 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if !rec.IsSidechain {
+			if !isSub {
 				if p := promptText(b.Text); p != "" {
 					t.Actions = append(t.Actions, Action{At: ts, Kind: Prompt, Summary: p})
 				}
@@ -341,14 +382,28 @@ func (c ClaudeCode) record(rec *ccRecord, ts time.Time, w Window, t *Transcript,
 	}
 }
 
-func subagentLabel(rec *ccRecord) string {
-	if !rec.IsSidechain {
+func fileSubagent(file string) string {
+	if filepath.Base(filepath.Dir(file)) != "subagents" {
 		return ""
 	}
+	name := strings.TrimSuffix(filepath.Base(file), ".jsonl")
+	if name == "" {
+		return "subagent"
+	}
+	return name
+}
+
+func subagentLabel(rec *ccRecord, fallback string) string {
 	if rec.AgentID != "" {
 		return rec.AgentID
 	}
-	return "subagent"
+	if rec.IsSidechain {
+		if fallback != "" {
+			return fallback
+		}
+		return "subagent"
+	}
+	return fallback
 }
 
 // jsonPath is how a path appears inside JSON strings (backslashes escaped

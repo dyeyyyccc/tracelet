@@ -474,3 +474,16 @@ func TestTurnsTab(t *testing.T) {
 	d.key("enter")
 	d.expect("turn #1", "fix the bug", "file changes:")
 }
+
+func TestPreviewCacheBounded(t *testing.T) {
+	var m Model
+	for i := 0; i < maxPreviewCache+20; i++ {
+		m.cachePreview(string(rune('a'+i%26))+strings.Repeat("x", i), "diff")
+	}
+	if len(m.previewCache) != maxPreviewCache {
+		t.Fatalf("cache len = %d, want %d", len(m.previewCache), maxPreviewCache)
+	}
+	if _, evicted := m.previewCache["a"]; evicted {
+		t.Error("oldest cache entry should have been evicted")
+	}
+}
