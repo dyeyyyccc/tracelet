@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -13,8 +14,29 @@ import (
 	"github.com/dyeyyyccc/tracelet/internal/store"
 )
 
-// Version is set at build time with -ldflags "-X github.com/dyeyyyccc/tracelet/cmd.Version=v0.1.0".
+// Version is set at build time with -ldflags "-X github.com/dyeyyyccc/tracelet/cmd.Version=v0.1.0",
+// as release builds and `make build` do. Other builds fall back to the
+// version Go recorded: the module version for `go install ...@v0.1.0`, or
+// one derived from git for a build in a clone.
 var Version = "dev"
+
+func init() {
+	if Version != "dev" {
+		return
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		Version = moduleVersion(info, Version)
+	}
+}
+
+// moduleVersion is the main module's version from build info, or fallback
+// when Go recorded none (e.g. `go run`, or a build outside a git checkout).
+func moduleVersion(info *debug.BuildInfo, fallback string) string {
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	return fallback
+}
 
 // ExitError carries the wrapped command's exit code back to main.
 type ExitError struct{ Code int }
