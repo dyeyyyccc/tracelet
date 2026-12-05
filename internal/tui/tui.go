@@ -16,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/dyeyyyccc/tracelet/internal/format"
 	"github.com/dyeyyyccc/tracelet/internal/report"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/transcript"
@@ -43,6 +44,7 @@ const (
 	tabFiles
 	tabRules
 	tabLoops
+	tabTurns
 	numTabs
 )
 
@@ -82,6 +84,7 @@ type Model struct {
 	// detail screen
 	rep        *report.Report
 	rows       []report.Row
+	turns      []report.Turn
 	tab        tab
 	cur        [numTabs]int
 	verbose    bool
@@ -218,6 +221,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.rep, m.screen, m.status = msg.rep, screenDetail, ""
 		m.rows = m.rep.Timeline(m.verbose)
+		m.turns = m.rep.Turns()
 		m.tab, m.cur = tabTimeline, [numTabs]int{}
 		m.previewCache = map[string]string{}
 		m.previewKey, m.previewTitle, m.previewErr, m.previewLoading = "", "", "", false
@@ -323,7 +327,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "shift+tab", "[":
 			m.tab = (m.tab + numTabs - 1) % numTabs
 			return m.syncPreview()
-		case "1", "2", "3", "4":
+		case "1", "2", "3", "4", "5":
 			m.tab = tab(key[0] - '1')
 			return m.syncPreview()
 		case "p":
@@ -434,11 +438,12 @@ func (m Model) applyRefresh(msg reportMsg) (tea.Model, tea.Cmd) {
 			delete(m.previewCache, k)
 		}
 	}
-	if strings.HasPrefix(m.previewKey, "file:") || strings.HasPrefix(m.previewKey, "action:") {
+	if strings.HasPrefix(m.previewKey, "file:") || strings.HasPrefix(m.previewKey, "action:") || strings.HasPrefix(m.previewKey, "turn:") {
 		m.previewKey = ""
 	}
 	m.rep = msg.rep
 	m.rows = m.rep.Timeline(m.verbose)
+	m.turns = m.rep.Turns()
 	if following {
 		m.cur[tabTimeline] = max(0, len(m.rows)-1)
 	} else {
@@ -483,6 +488,8 @@ func (m Model) tabLen(t tab) int {
 		return len(m.rep.Files)
 	case tabRules:
 		return len(m.rep.Rules)
+	case tabTurns:
+		return len(m.turns)
 	default:
 		return len(m.rep.Loops.Findings)
 	}
@@ -542,6 +549,10 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 			return diffMsg{"session diff · " + path, body, err}
 		}
 
+	case tabTurns:
+		turn := m.turns[m.cur[tabTurns]]
+		return m.showText(fmt.Sprintf("turn #%d", turn.Number), turnDetails(rep, turn)), nil
+
 	default:
 		// Jump to the first timeline row involved in the finding.
 		f := rep.Loops.Findings[m.cur[tabLoops]]
@@ -562,7 +573,7 @@ func (m Model) splitActive() bool {
 	if m.screen != screenDetail || m.rep == nil {
 		return false
 	}
-	if m.tab != tabTimeline && m.tab != tabFiles {
+	if m.tab != tabTimeline && m.tab != tabFiles && m.tab != tabTurns {
 		return false
 	}
 	switch m.preview {
@@ -627,6 +638,23 @@ func (m Model) syncPreview() (tea.Model, tea.Cmd) {
 		key := fmt.Sprintf("file:%d:%s", rep.Session.ID, path)
 		title := "session diff · " + path
 		return m.loadPreviewDiff(key, title, func() (string, error) { return rep.FileDiff(path) })
+
+	case tabTurns:
+		if len(m.turns) == 0 {
+			m.previewKey, m.previewTitle, m.previewErr, m.previewLoading = "", "", "", false
+			return m, nil
+		}
+		turn := m.turns[m.cur[tabTurns]]
+		key := fmt.Sprintf("turn:%d:%d", rep.Session.ID, turn.Number)
+		if key == m.previewKey && !m.previewLoading {
+			return m, nil
+		}
+		m.previewKey = key
+		m.previewTitle = fmt.Sprintf("turn #%d", turn.Number)
+		m.previewLoading, m.previewErr = false, ""
+		m.previewVP.SetContent(turnDetails(rep, turn))
+		m.previewVP.GotoTop()
+		return m, nil
 	}
 	return m, nil
 }
@@ -671,6 +699,10 @@ func actionTitle(row report.Row) string {
 	switch row.Kind {
 	case transcript.Prompt:
 		return "prompt"
+	case transcript.Reply:
+		return "assistant"
+	case transcript.Thought:
+		return "thought"
 	case transcript.Command:
 		return "command"
 	}
@@ -702,10 +734,81 @@ func actionDetails(s *store.Session, a *store.Action) string {
 	} else if a.Failed {
 		field("result", "failed")
 	}
+	if total := a.InputTokens + a.OutputTokens + a.CacheReadTokens + a.CacheWriteTokens; total > 0 {
+		field("tokens", fmt.Sprintf("%s out · %s in · %s cache",
+			format.Tokens(a.OutputTokens), format.Tokens(a.InputTokens), format.Tokens(a.CacheReadTokens)))
+	}
+	if a.CostUSD != nil {
+		field("cost", format.Cost(*a.CostUSD))
+	}
 	field("path", a.Path)
 	b.WriteString("\n" + a.Summary + "\n")
-	if a.Output != "" {
-		b.WriteString("\noutput:\n" + a.Output + "\n")
+	if a.Output != "" && a.Output != a.Summary {
+		label := "output"
+		if a.Kind == transcript.Reply || a.Kind == transcript.Thought {
+			label = "full text"
+		}
+		b.WriteString("\n" + label + ":\n" + a.Output + "\n")
+	}
+	return b.String()
+}
+
+// turnDetails formats a full per-turn breakdown for the detail/preview pane.
+func turnDetails(rep *report.Report, t report.Turn) string {
+	var b strings.Builder
+	field := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(&b, "%-10s %s\n", k, v)
+		}
+	}
+	field("turn", fmt.Sprintf("#%d", t.Number))
+	if d := t.Duration(); d > 0 {
+		field("duration", format.Duration(d))
+	}
+	if t.Usage.Total() > 0 {
+		field("tokens", fmt.Sprintf("%s out · %s in · %s cache read · %s cache write",
+			format.Tokens(t.Usage.Output), format.Tokens(t.Usage.Input),
+			format.Tokens(t.Usage.CacheRead), format.Tokens(t.Usage.CacheWrite)))
+	}
+	if t.CostUSD != nil {
+		c := format.Cost(*t.CostUSD)
+		if t.CostEstimated {
+			c = "~" + c + " (estimated by token share)"
+		}
+		field("cost", c)
+	}
+	if len(t.Files) > 0 {
+		field("files", strings.Join(t.Files, ", "))
+	}
+
+	if t.Prompt != nil {
+		b.WriteString("\nprompt:\n" + t.Prompt.Summary + "\n")
+	}
+	if len(t.Replies) > 0 {
+		b.WriteString("\nassistant:\n")
+		for _, r := range t.Replies {
+			txt := r.Output
+			if txt == "" {
+				txt = r.Summary
+			}
+			b.WriteString(txt + "\n\n")
+		}
+	}
+	if len(t.Thoughts) > 0 {
+		b.WriteString("\nthinking:\n")
+		for _, th := range t.Thoughts {
+			b.WriteString("· " + th.Summary + "\n")
+		}
+	}
+	if len(t.Steps) > 0 {
+		b.WriteString("\nfile changes:\n")
+		for _, e := range t.Steps {
+			via := ""
+			if c := rep.StepCause(e); c != nil {
+				via = "  (via " + c.Tool + ")"
+			}
+			fmt.Fprintf(&b, "  step %-3d %-8s %s%s\n", e.Seq, e.Kind, e.Path, via)
+		}
 	}
 	return b.String()
 }

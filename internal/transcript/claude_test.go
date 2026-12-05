@@ -87,6 +87,7 @@ func TestClaudeCodeParse(t *testing.T) {
 
 		// Inside the window.
 		userPrompt(1, "fix the login bug\nplease also add a test"),
+		assistant(2, "m1", 40, map[string]any{"type": "thinking", "thinking": "check why login fails"}),
 		assistant(2, "m1", 40, map[string]any{"type": "text", "text": "Looking."}),
 		assistant(2, "m1", 40, toolUse("t1", "Bash", map[string]any{"command": "go test ./...", "description": "run tests"})),
 		toolResult(5, "t1", true, "Exit code 1\n--- FAIL: TestLogin"),
@@ -134,6 +135,8 @@ func TestClaudeCodeParse(t *testing.T) {
 	}
 	want := []string{
 		"prompt fix the login bug …",
+		"thought check why login fails",
+		"reply Looking.",
 		"command go test ./... FAILED exit=1",
 		"edit internal/auth/login.go",
 		"command go test ./... exit=0",
@@ -144,23 +147,31 @@ func TestClaudeCodeParse(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("actions:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if d := tr.Actions[1].Duration; d != 3*time.Second {
+	// m1's usage (40 output tokens) is attached once to its first action, not repeated on its siblings.
+	if tr.Actions[1].OutputTokens != 40 || tr.Actions[2].OutputTokens != 0 || tr.Actions[3].OutputTokens != 0 {
+		t.Errorf("m1 usage should attach once: thought=%d reply=%d cmd=%d",
+			tr.Actions[1].OutputTokens, tr.Actions[2].OutputTokens, tr.Actions[3].OutputTokens)
+	}
+	if d := tr.Actions[3].Duration; d != 3*time.Second {
 		t.Errorf("command duration = %v, want 3s", d)
 	}
-	if tr.Actions[1].Output != "Exit code 1\n--- FAIL: TestLogin" {
-		t.Errorf("failed command output = %q", tr.Actions[1].Output)
+	if tr.Actions[3].Output != "Exit code 1\n--- FAIL: TestLogin" {
+		t.Errorf("failed command output = %q", tr.Actions[3].Output)
 	}
-	if tr.Actions[3].Output != "" {
-		t.Errorf("passing command should not store output, got %q", tr.Actions[3].Output)
+	if tr.Actions[5].Output != "" {
+		t.Errorf("passing command should not store output, got %q", tr.Actions[5].Output)
 	}
-	if tr.Actions[5].Output != "Permission denied by policy" {
-		t.Errorf("policy failure output = %q", tr.Actions[5].Output)
+	if tr.Actions[7].Output != "Permission denied by policy" {
+		t.Errorf("policy failure output = %q", tr.Actions[7].Output)
 	}
-	if tr.Actions[6].Output != "Exit code 2\nls: missing" || tr.Actions[6].Duration != 2*time.Second {
-		t.Errorf("subagent action = %+v", tr.Actions[6])
+	if tr.Actions[8].Output != "Exit code 2\nls: missing" || tr.Actions[8].Duration != 2*time.Second {
+		t.Errorf("subagent action = %+v", tr.Actions[8])
 	}
-	if tr.Actions[2].Path != "internal/auth/login.go" {
-		t.Errorf("edit path not repo-relative: %q", tr.Actions[2].Path)
+	if tr.Actions[8].CostUSD == nil || *tr.Actions[8].CostUSD < 0.3999 || *tr.Actions[8].CostUSD > 0.4001 {
+		t.Errorf("cost-state delta should attach to latest action, got %v", tr.Actions[8].CostUSD)
+	}
+	if tr.Actions[4].Path != "internal/auth/login.go" {
+		t.Errorf("edit path not repo-relative: %q", tr.Actions[4].Path)
 	}
 
 	// m1 appears twice but is counted once; m2, m3, m4 and the sidechain count too.

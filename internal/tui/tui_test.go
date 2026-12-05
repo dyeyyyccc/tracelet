@@ -462,3 +462,15 @@ func TestSplitPaneToggleAndScroll(t *testing.T) {
 		t.Fatalf("K should scroll preview back: got %q, want %q", d.selected(), beforeLine)
 	}
 }
+
+func TestTurnsTab(t *testing.T) {
+	st, repo := fixture(t)
+	d := newDriver(t, st, repo, 2)
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 24})
+
+	d.key("5")
+	d.expect("Turns (1)", "│", "turn #1", "fix the bug", "a.go")
+
+	d.key("enter")
+	d.expect("turn #1", "fix the bug", "file changes:")
+}

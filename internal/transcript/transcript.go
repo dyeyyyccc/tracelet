@@ -18,6 +18,8 @@ import (
 // Action kinds.
 const (
 	Prompt  = "prompt"  // a message from the human
+	Reply   = "reply"   // a text response or plan from the assistant
+	Thought = "thought" // internal reasoning / thinking block from the assistant
 	Command = "command" // a shell command the agent ran
 	Edit    = "edit"    // the agent wrote or edited a file
 	Read    = "read"    // the agent read a file
@@ -27,16 +29,21 @@ const (
 
 // Action is one thing the agent (or the human) did.
 type Action struct {
-	At       time.Time
-	Kind     string
-	Tool     string        // tool name as the agent calls it, e.g. "Bash"
-	Summary  string        // the command, prompt text, or tool name
-	Path     string        // repo-relative file, for edits and reads
-	Failed   bool          // the tool reported an error
-	ExitCode *int          // for commands, when known
-	Duration time.Duration // from call to result, when known
-	Output   string        // bounded output snippet (e.g. error output from a failed call)
-	Subagent string        // non-empty when the action came from a subagent / sidechain
+	At               time.Time
+	Kind             string
+	Tool             string        // tool name as the agent calls it, e.g. "Bash"
+	Summary          string        // the command, prompt text, or tool name
+	Path             string        // repo-relative file, for edits and reads
+	Failed           bool          // the tool reported an error
+	ExitCode         *int          // for commands, when known
+	Duration         time.Duration // from call to result, when known
+	Output           string        // bounded output snippet (e.g. error output or full reply/thought)
+	Subagent         string        // non-empty when the action came from a subagent / sidechain
+	InputTokens      int64         // tokens billed to this API message, when attributed
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	CostUSD          *float64 // cost delta attributed to this action, when known
 }
 
 // Usage is token usage summed over a session.

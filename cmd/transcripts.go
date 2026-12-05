@@ -75,6 +75,8 @@ func toStore(found []*transcript.Transcript) ([]store.Transcript, []store.Action
 			actions = append(actions, store.Action{
 				Agent: t.Agent, At: a.At, Kind: a.Kind, Tool: a.Tool, Summary: a.Summary, Path: a.Path,
 				Failed: a.Failed, ExitCode: a.ExitCode, Duration: a.Duration, Output: a.Output, Subagent: a.Subagent,
+				InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
+				CacheReadTokens: a.CacheReadTokens, CacheWriteTokens: a.CacheWriteTokens, CostUSD: a.CostUSD,
 			})
 		}
 	}

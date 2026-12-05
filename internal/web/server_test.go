@@ -172,6 +172,9 @@ func TestDetail(t *testing.T) {
 	if c := d.Timeline[2].Action; c == nil || c.ExitCode == nil || *c.ExitCode != 1 || c.DurationMs != 1500 || c.Output != "FAIL TestTwo" || c.Subagent != "sub-1" {
 		t.Errorf("command row: %+v", c)
 	}
+	if len(d.Turns) != 1 || d.Turns[0].Prompt != "fix <two>" || len(d.Turns[0].Steps) != 4 {
+		t.Errorf("turns: %+v", d.Turns)
+	}
 	if len(d.Loops) == 0 || d.Loops[0].Subject != "a.go" || d.Loops[0].Findings[0].Kind != "rewrite" {
 		t.Errorf("loops: %+v", d.Loops)
 	}

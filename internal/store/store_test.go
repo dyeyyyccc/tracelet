@@ -134,10 +134,12 @@ func TestTranscriptsAndActions(t *testing.T) {
 		{Agent: "custom", File: "/b.jsonl", CostUSD: &c2},
 		{Agent: "custom", File: "/c.jsonl"}, // unknown cost doesn't erase the total
 	}
+	actCost := 0.12
 	actions := []Action{
 		{Agent: "claude-code", At: at, Kind: "prompt", Summary: "fix it"},
 		{Agent: "claude-code", At: at.Add(time.Second), Kind: "command", Tool: "Bash", Summary: "go test",
-			Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond, Output: "FAIL TestLogin", Subagent: "agent-1"},
+			Failed: true, ExitCode: &exit1, Duration: 1500 * time.Millisecond, Output: "FAIL TestLogin", Subagent: "agent-1",
+			InputTokens: 100, OutputTokens: 50, CacheReadTokens: 200, CacheWriteTokens: 25, CostUSD: &actCost},
 	}
 	if err := st.SaveTranscripts(sess.ID, ts, actions); err != nil {
 		t.Fatal(err)
@@ -157,7 +159,10 @@ func TestTranscriptsAndActions(t *testing.T) {
 	gotActions, _ := st.Actions(sess.ID)
 	if len(gotActions) != 2 || gotActions[1].Seq != 2 || *gotActions[1].ExitCode != 1 ||
 		gotActions[1].Duration != 1500*time.Millisecond || !gotActions[1].Failed || gotActions[0].ExitCode != nil ||
-		gotActions[1].Output != "FAIL TestLogin" || gotActions[1].Subagent != "agent-1" {
+		gotActions[1].Output != "FAIL TestLogin" || gotActions[1].Subagent != "agent-1" ||
+		gotActions[1].InputTokens != 100 || gotActions[1].OutputTokens != 50 ||
+		gotActions[1].CacheReadTokens != 200 || gotActions[1].CacheWriteTokens != 25 ||
+		gotActions[1].CostUSD == nil || *gotActions[1].CostUSD != 0.12 {
 		t.Errorf("actions: %+v", gotActions)
 	}
 

@@ -222,6 +222,7 @@ func (m Model) viewDetail() string {
 		fmt.Sprintf("Files (%d)", len(r.Files)),
 		fmt.Sprintf("Rules (%d)", len(r.Rules)),
 		fmt.Sprintf("Loops (%d)", len(r.Loops.Findings)),
+		fmt.Sprintf("Turns (%d)", len(m.turns)),
 	}
 	for i := range tabs {
 		if tab(i) == m.tab {
@@ -244,10 +245,13 @@ func (m Model) viewDetail() string {
 	if split {
 		leftW, rightW := m.splitWidths()
 		var left []string
-		if m.tab == tabTimeline {
+		switch m.tab {
+		case tabTimeline:
 			left = m.timelineLines(leftW)
-		} else {
+		case tabFiles:
 			left = m.fileLines(leftW)
+		case tabTurns:
+			left = m.turnLines(leftW)
 		}
 		body = m.joinSplit(left, m.previewLines(rightW), leftW, rightW)
 	} else {
@@ -258,6 +262,8 @@ func (m Model) viewDetail() string {
 			body = m.fileLines(m.width)
 		case tabRules:
 			body = m.ruleLines()
+		case tabTurns:
+			body = m.turnLines(m.width)
 		default:
 			body = m.loopLines()
 		}
@@ -284,6 +290,12 @@ func (m Model) viewDetail() string {
 			help = "↑↓ move · J/K scroll preview · enter full · d full diff · p preview · tab switch · esc back"
 		} else {
 			help = "↑↓ move · enter file diff · d full diff · p preview · tab switch · esc back"
+		}
+	case tabTurns:
+		if split {
+			help = "↑↓ move · J/K scroll preview · enter full · p preview · tab switch · esc back"
+		} else {
+			help = "↑↓ move · enter turn details · p preview · tab switch · esc back"
 		}
 	case tabRules:
 		help = "↑↓ move · enter jump to timeline · tab switch · esc back"
@@ -486,8 +498,11 @@ func rowText(row report.Row) string {
 // displayKind is the label shown for a row kind; commands read as "ran",
 // matching `tracelet show`.
 func displayKind(kind string) string {
-	if kind == transcript.Command {
+	switch kind {
+	case transcript.Command:
 		return "ran"
+	case transcript.Reply:
+		return "said"
 	}
 	return kind
 }
@@ -501,7 +516,7 @@ func rowLabel(row report.Row) string {
 		return styleRed.Render(k)
 	case "modified":
 		return styleYellow.Render(k)
-	case transcript.Prompt:
+	case transcript.Prompt, transcript.Reply:
 		return styleCyan.Render(k)
 	case transcript.Command:
 		return k
@@ -608,6 +623,50 @@ func (m Model) loopLines() []string {
 			continue
 		}
 		out = append(out, fmt.Sprintf("  %s %s%s %s", mark(f.Severity), styleBold.Render(f.Subject()), styleDim.Render(":"), f.Message))
+	}
+	return out
+}
+
+func (m Model) turnLines(paneW int) []string {
+	if len(m.turns) == 0 {
+		return []string{"", styleDim.Render("  No turns recorded.")}
+	}
+	reserve := 34
+	if paneW < m.width {
+		reserve = 22
+	}
+	textW := max(12, paneW-reserve)
+	top, end := window(m.cur[tabTurns], len(m.turns), m.bodyHeight())
+	var out []string
+	for i := top; i < end; i++ {
+		t := m.turns[i]
+		label := "(no prompt)"
+		if t.Prompt != nil {
+			label = "“" + t.Prompt.Summary + "”"
+		}
+		text := format.Truncate(label, textW)
+		pad := strings.Repeat(" ", max(0, textW-len([]rune(text))))
+		var meta []string
+		if len(t.Files) > 0 {
+			meta = append(meta, fmt.Sprintf("%d %s", len(t.Files), format.Plural(len(t.Files), "file", "files")))
+		}
+		if t.Usage.Output > 0 {
+			meta = append(meta, format.Tokens(t.Usage.Output)+" out")
+		}
+		if t.CostUSD != nil {
+			prefix := ""
+			if t.CostEstimated {
+				prefix = "~"
+			}
+			meta = append(meta, prefix+format.Cost(*t.CostUSD))
+		}
+		note := strings.Join(meta, " · ")
+		num := fmt.Sprintf("#%-2d", t.Number)
+		if i == m.cur[tabTurns] {
+			out = append(out, styleSelected.Render(fmt.Sprintf("▸ %s  %s%s  %s ", num, text, pad, note)))
+			continue
+		}
+		out = append(out, fmt.Sprintf("  %s  %s%s  %s", styleCyan.Render(num), text, pad, styleDim.Render(note)))
 	}
 	return out
 }

@@ -11,7 +11,7 @@ func TestEventsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	lines := strings.Join([]string{
 		`{"agent":"capy","kind":"prompt","summary":"fix the login bug","at":"2026-12-04T10:00:01Z"}`,
-		`{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"output":"FAIL TestLogin","subagent":"tester","at":"2026-12-04T10:00:05Z"}`,
+		`{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"output":"FAIL TestLogin","subagent":"tester","input_tokens":10,"output_tokens":5,"cost_usd":0.005,"at":"2026-12-04T10:00:05Z"}`,
 		`not json`,
 		``,
 		`{"kind":"edit","path":"/work/app/internal/auth/login.go","at":"2026-12-04T10:00:07Z"}`,
@@ -39,7 +39,8 @@ func TestEventsFile(t *testing.T) {
 		t.Fatalf("want 4 actions, got %d", len(tr.Actions))
 	}
 	cmd := tr.Actions[1]
-	if !cmd.Failed || *cmd.ExitCode != 1 || cmd.Duration.Seconds() != 3.2 || cmd.Output != "FAIL TestLogin" || cmd.Subagent != "tester" {
+	if !cmd.Failed || *cmd.ExitCode != 1 || cmd.Duration.Seconds() != 3.2 || cmd.Output != "FAIL TestLogin" || cmd.Subagent != "tester" ||
+		cmd.InputTokens != 10 || cmd.OutputTokens != 5 || cmd.CostUSD == nil || *cmd.CostUSD != 0.005 {
 		t.Errorf("command: %+v", cmd)
 	}
 	if tr.Actions[2].Path != "internal/auth/login.go" {
@@ -48,7 +49,7 @@ func TestEventsFile(t *testing.T) {
 	if !tr.Actions[3].At.Equal(win.End) {
 		t.Errorf("action without a time should be placed at the end of the session")
 	}
-	if tr.Usage.Input != 150 || tr.Usage.Output != 30 || tr.CostUSD == nil || *tr.CostUSD < 0.0299 || *tr.CostUSD > 0.0301 {
+	if tr.Usage.Input != 160 || tr.Usage.Output != 35 || tr.CostUSD == nil || *tr.CostUSD < 0.0349 || *tr.CostUSD > 0.0351 {
 		t.Errorf("usage %+v cost %v", tr.Usage, tr.CostUSD)
 	}
 }
