@@ -170,5 +170,26 @@
         "usage": "port to listen on (0 picks a free one)"
       }
     ]
+  },
+  {
+    "path": "tracelet watch",
+    "usage": "tracelet watch [flags]",
+    "short": "Watch this repo and record changes until Ctrl+C (for GUI/IDE agents)",
+    "long": "Records a session in this repository without wrapping a command — useful for\nClaude Desktop, Cursor, Windsurf, or any agent you don't start from the CLI.\n\nTakes a before snapshot, watches file changes live, reads matching Claude Code\ntranscripts, and reports broken rules and possible loops while running. Press\nCtrl+C (or send SIGTERM) to finish the session and print its summary.",
+    "example": "tracelet watch\ntracelet watch -l \"claude desktop refactor\"\ntracelet watch --alerts stderr",
+    "flags": [
+      {
+        "name": "alerts",
+        "type": "string",
+        "default": "auto",
+        "usage": "where to report loops and broken rules while the agent runs: auto (desktop notification if available, else stderr), stderr, notify, or off; combine with commas"
+      },
+      {
+        "name": "label",
+        "shorthand": "l",
+        "type": "string",
+        "usage": "short description of the task"
+      }
+    ]
   }
 ]

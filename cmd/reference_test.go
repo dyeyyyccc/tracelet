@@ -44,7 +44,7 @@ func TestReference(t *testing.T) {
 		}
 		seen[r.Path] = true
 	}
-	for _, p := range []string{"tracelet run", "tracelet view", "tracelet hook install"} {
+	for _, p := range []string{"tracelet run", "tracelet watch", "tracelet view", "tracelet hook install"} {
 		if !seen[p] {
 			t.Errorf("reference is missing %q", p)
 		}
