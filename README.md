@@ -2,24 +2,28 @@
 
 **See what your coding agent actually did to your codebase.**
 
-`tracelet` wraps a coding agent session (Capy, Claude Code, Aider, Codex, or any
-command), records a step-by-step timeline of every file it touched, reads the
-agent's transcript for prompts, commands, tokens and cost, flags the spots
-where it looks stuck in a loop, and snapshots your repo before and after.
-It's a single Go binary with no account, server or cloud.
+`tracelet` records coding agent sessions—whether you wrap a CLI agent with
+`tracelet run -- <agent>` or watch a GUI/IDE agent (Claude Desktop, Cursor,
+Windsurf) with `tracelet watch`. It captures a step-by-step timeline of every
+file change, reads transcripts for prompts, assistant reasoning, commands,
+error outputs, subagents, tokens and per-turn cost, flags loops and broken
+repo rules live, and snapshots your repo before and after.
 
-**Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/
+Single Go binary. No account, server or cloud. Requires `git`.
+
+**Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/ · **For LLMs:** https://dyeyyyccc.github.io/tracelet/llms.txt
 
 ```bash
-tracelet run -l "fix login bug" -- claude    # record a session
+tracelet run -l "fix login bug" -- claude    # wrap a CLI agent session
+tracelet watch -l "claude desktop refactor"  # watch a GUI/IDE agent until Ctrl+C
 tracelet ls                                  # list sessions in this repo
-tracelet show                                # files, loops + timeline of the latest session
-tracelet show -v                             # ... including reads, searches, other tools
+tracelet show                                # turns, files, loops + timeline of latest session
+tracelet show -v                             # ... including reasoning, reads, searches, tools
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
-tracelet tui                                 # browse sessions, timelines and diffs
-tracelet view                                # the same in a local web UI
-tracelet rules                               # check this repo's .tracelet.yml
+tracelet tui                                 # interactive TUI with split-pane live preview
+tracelet view                                # local web UI at http://127.0.0.1:4317
+tracelet rules                               # validate this repo's .tracelet.yml
 tracelet hook install                        # let Claude Code hear about loops as they happen
 ```
 
@@ -38,20 +42,159 @@ Session #1  fix expired token
 
 Possible loops
   ↻ `go test ./...`
-      failed 3 times (exit 1) and never passed; edits to login.go in between
+      failed 3 times (exit 1, same error) and never passed; edits to login.go in between
   ↻ login.go
       lines 3–6 rewritten 3 times in a row (steps 1, 2, 3)
+
+Turns
+  #1  “fix the expired-token bug in login.go”  · 3m32s · 1 file · 3 failed · 1.4k out · $0.37
+      said: Updated token expiry handling in login.go and re-ran the test suite.
 
 Timeline
      +0:00  prompt    “fix the expired-token bug in login.go”
 ↻    +0:24  modified  login.go        +4 -1
 ↻    +0:51  ran       go test ./...   ✗ exit 1 · 4.1s
+                      --- FAIL: TestExpiredToken (0.01s)
+                          login_test.go:42: want 401, got 200
 ↻    +1:30  modified  login.go        +1 -1
-↻    +1:58  ran       go test ./...   ✗ exit 1 · 3.9s
+↻    +1:58  ran       go test ./...   ✗ exit 1 · 3.9s · subagent
+                      --- FAIL: TestExpiredToken (0.01s)
+                          login_test.go:42: want 401, got 200
 ↻    +2:36  modified  login.go        +1 -1
 ↻    +3:05  ran       go test ./...   ✗ exit 1 · 4.0s
      +3:31  ran       golangci-lint run  ✓
 ```
+
+## Install
+
+With Homebrew (macOS and Linux):
+
+```bash
+brew install --cask dyeyyyccc/tap/tracelet
+```
+
+With Go 1.26+:
+
+```bash
+go install github.com/dyeyyyccc/tracelet@latest
+```
+
+Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
+[releases page](https://github.com/dyeyyyccc/tracelet/releases), or build from
+source: `make build` puts the binary in `bin/tracelet`.
+
+Requires `git` on your `PATH`.
+
+## Quickstart
+
+Record and inspect your first session in under two minutes.
+
+### 1. Record a session
+
+Inside any git repository, wrap a CLI agent with `tracelet run`:
+
+```bash
+tracelet run -l "fix login bug" -- claude
+```
+
+Using **Claude Desktop**, **Cursor**, or another GUI/IDE agent instead? Run
+`tracelet watch` in the repo before you start, then press `Ctrl+C` when done:
+
+```bash
+tracelet watch -l "claude desktop refactor"
+```
+
+### 2. Inspect what happened
+
+Print the summary, turns, broken rules, possible loops, and timeline:
+
+```bash
+tracelet show
+```
+
+Inspect the exact diff of a single step or path:
+
+```bash
+tracelet diff --step 2
+tracelet diff -- internal/auth
+```
+
+Or browse interactively in the terminal or browser:
+
+```bash
+tracelet tui     # split-pane terminal UI (press j/k to preview diffs live)
+tracelet view    # local web UI at http://127.0.0.1:4317
+```
+
+### 3. Optional: let Claude self-correct live
+
+Install the Claude Code hook once per repo (or `--user` globally) so tracelet
+tells Claude about loops and broken rules while it is still working:
+
+```bash
+tracelet hook install
+```
+
+## Watch GUI and IDE agents
+
+Not every coding agent starts from your terminal. `tracelet watch` records a
+session in the current repository without wrapping a child command—useful for
+**Claude Desktop (Code tab)**, **Cursor**, **Windsurf**, or any external editor.
+
+```bash
+tracelet watch -l "refactor auth middleware"
+```
+
+While watching, tracelet:
+
+1. Takes a clean `before` snapshot of your working tree.
+2. Streams settled file changes live to your terminal (`+offset  kind  path  +ins -del`).
+3. Runs live loop detection and [repo rules](#repo-rules), firing desktop notifications (or `--alerts stderr`).
+4. Automatically matches any Claude Desktop / Claude Code transcripts written in this repo during the session window.
+
+```
+$ tracelet watch -l "claude desktop refactor"
+tracelet: watching session #1 (demo-app) — press Ctrl+C to finish
+tracelet: live view: tracelet tui 1
+     +0.2s  modified  auth.go  +1 -1
+     +0.8s  created   auth_test.go  +3 -0
+^C
+tracelet: session #1 · 1.4s · 2 files +4 -1 · 2 steps · 1 command · exit 0   (tracelet show 1)
+```
+
+Press `Ctrl+C` (or send `SIGTERM`) to finish the session, take the `after`
+snapshot, pin timeline blobs, and print the final summary. A second `Ctrl+C`
+exits immediately.
+
+## Turns, reasoning, and cost
+
+Flat timelines tell you *what* happened; turns tell you *why* and *what each
+request cost*.
+
+### Turn grouping & per-turn cost
+
+Every human prompt starts a **Turn** grouping the assistant's text replies,
+thinking blocks, tool calls, file steps, token usage, and cost that followed it:
+
+- **Exact cost:** When the agent reports per-turn cost deltas (Claude Code `cost-state` records or `$TRACELET_EVENTS` `cost_usd`), each turn shows its exact spend (e.g. `$0.14`).
+- **Estimated cost:** When an agent only reports a single end-of-session total across multiple turns, tracelet proportions it by weighted token share and marks the figure with `~` (e.g. `~$0.05`).
+
+Turns appear in `tracelet show` (the `Turns` section), `tracelet tui` (press
+`5` for the `Turns` tab), and `tracelet view` (`Turns` tab with collapsible
+reasoning blocks and jump links into the timeline).
+
+### Causal file links
+
+For every file-change step recorded by the watcher, tracelet links it back to
+the agent action that most likely caused it—preferring an `Edit`/`Write` on the
+same path, or falling back to a `Bash`/tool call active when the file changed.
+In `tracelet tui` (Turn details) and `tracelet view` (step diff header), steps
+show a clickable `via Edit` / `via Bash` tag.
+
+### Failure outputs & subagents
+
+- **Error snippets:** Failed commands and tool calls store up to 4 KB of error output (preserving both the head and tail on UTF-8/line boundaries). `tracelet show` prints a 3-line snippet under failed rows; `tracelet tui` and `tracelet view` display the full captured output.
+- **Subagents:** Subagent tool calls and results (Claude Code `isSidechain` records and `projects/*/*/subagents/*.jsonl` files, or `$TRACELET_EVENTS` with `"subagent"`) are recorded and tagged instead of dropped, while skipping synthetic subagent handoff prompts so only human prompts start turns.
 
 ## Loop detection
 
@@ -64,26 +207,27 @@ failure, and edit it again. tracelet looks for five patterns:
 | **rewrite** | 3+ edits in a row changed the same lines (within 2 lines) | medium; high at 4+ |
 | **ping-pong** | 3+ round trips between the same two files, e.g. code ↔ test | medium |
 | **churn** | 4+ edits, and the lines changed add up to 4× or more the file's net change | medium |
-| **failing** | the same command failed 3+ times (needs a transcript) | high if it never passed afterwards, else medium |
+| **failing** | The same command failed 3+ times (notes `same error` when outputs match) | high if it never passed afterwards, else medium |
 
 These are hints, not verdicts: iterating on a file is normal, and the
-thresholds aim to flag only patterns worth a second look. `tracelet run`
-prints the top finding per file when the agent exits; `tracelet show` lists
-all of them and marks the steps involved with `↻`.
+thresholds aim to flag only patterns worth a second look. `tracelet run` and
+`tracelet watch` print the top finding per subject when the session ends;
+`tracelet show` lists all of them and marks the steps involved with `↻`.
 
 Checks run when you view a session, so improvements to the detectors apply to
 old sessions too.
 
 ### Live alerts
 
-You don't have to wait for the agent to exit. While it runs, `tracelet run`
-re-checks the session every time a file settles or the transcript grows, and
-reports each new loop or broken [repo rule](#repo-rules) once, as soon as it
-appears. A loop that gets worse (3 rewrites, then 4) is reported again.
+You don't have to wait for the agent to exit. While it runs, `tracelet run` and
+`tracelet watch` re-check the session every time a file settles or the
+transcript grows, and report each new loop or broken [repo rule](#repo-rules)
+once, as soon as it appears. A loop that gets worse (3 rewrites, then 4) is
+reported again.
 
 ```
 tracelet (+7.0s): ↻ possible loop in cart.go: line 9 rewritten 3 times in a row (steps 1, 2, 3)
-tracelet (+8.0s): ↻ possible loop in `go test ./...`: failed 3 times (exit 1) and never passed; edits to cart.go in between
+tracelet (+8.0s): ↻ possible loop in `go test ./...`: failed 3 times (exit 1, same error) and never passed; edits to cart.go in between
 ```
 
 `--alerts` picks where they go:
@@ -115,7 +259,7 @@ any new alerts as context:
 
 ```
 tracelet, which is recording this session, noticed:
-- Possible loop: `go test ./...`: failed 3 times (exit 1) and never passed; edits to cart.go in between
+- Possible loop: `go test ./...`: failed 3 times (exit 1, same error) and never passed; edits to cart.go in between
 If you are repeating the same fix, stop and re-read the error, check your assumptions,
 or try a different approach before editing again.
 ```
@@ -132,7 +276,7 @@ settings alone. Other agents can use the same alerts: each is a JSON file
 Every repo has changes an agent shouldn't make to get a task done: lowering a
 test threshold, editing a fixture, skipping a check. Write them down in
 `.tracelet.yml` at the repo root and tracelet flags sessions that break them,
-in `run`, `show` and `tui`:
+in `run`, `watch`, `show`, `tui`, and `view`:
 
 ```yaml
 rules:
@@ -175,162 +319,144 @@ the file and lists what it checks.
 
 ## Interactive TUI
 
-`tracelet tui` opens a full-screen browser over the same data:
+`tracelet tui` opens a full-screen browser over the same data. On wide
+terminals (`>= 120` columns, or toggled manually with `p` down to 80 columns),
+it opens a **split-pane live preview** so moving `j`/`k` immediately shows each
+step's diff, command error output, or turn summary beside the list:
 
 ```
- tracelet   Session #3 · fix expired token                                   ✗ 1
+ tracelet   Session #2 · fix expired token                                                            ✗ 1
   claude-code (<model>) · 3m32s · 1 file +4 -1 · 1.4k output tokens · $0.37
-  ↻ 2 possible loops · `go test ./...`: failed 3 times (exit 1) and never passed
+  ↻ 2 possible loops · `go test ./...`: failed 3 times (exit 1, same error) and never passed
 
-  Timeline (8)   Files (1)   Rules (0)   Loops (2)
-
-      +0:00  prompt    “fix the expired-token bug in login.go”
-▸↻    +0:24  modified  login.go       +4 -1
- ↻    +0:51  ran       go test ./...  ✗ exit 1 · 4.1s
- ...
- ↑↓ move · enter diff/details · d full diff · v all tools: off · tab switch · esc back
+  Timeline (8)   Files (1)   Rules (0)   Loops (2)   Turns (1)
+      +0:00  prompt    “fix the expired-token bug…”  │ step 1 · modified login.go
+▸↻    +0:24  modified  login.go        +4 -1         │ --- a/login.go
+ ↻    +0:51  ran       go test ./...   ✗ exit 1      │ +++ b/login.go
+                                                     │ @@ -3,2 +3,2 @@
+                                                     │ -  return token.Valid()
+                                                     │ +  return token.Valid() && !token.Expired()
+ ↑↓ move · J/K scroll preview · enter full · d full diff · p preview · v all tools: off · tab switch · esc back
 ```
 
 - **Sessions list:** every session in the repo, newest first (`a` toggles all
-  repos). It refreshes every second, so a session recorded in another
-  terminal shows up while you watch, marked `● recording`.
-- **Live sessions:** open a session that is still recording and it updates as
-  the agent works: new file changes, commands and loop or rule marks appear
-  within a second or two, and the cursor follows the newest step unless you
-  move it. When the agent exits, the view switches to the final report. A
-  session whose recorder was killed shows as `unfinished`.
-- **Timeline:** press `enter` on a file step to see just that step's diff, or
-  on a prompt or command to see it in full with its exit code and duration.
-  `v` also shows reads, searches and other tool calls.
-- **Files:** the whole session's diff for one file.
-- **Rules:** the repo rules the session broke; `enter` jumps to the step.
-- **Loops:** `enter` jumps to the first timeline step involved in a finding.
-- `d` opens the full session diff from anywhere in a session. Diffs scroll
-  with `↑↓`, `pgup`/`pgdn`, `g`/`G`. `esc` goes back and `q` quits.
+  repos). Refreshes every second, marking active sessions `● recording`.
+- **Live sessions:** open a recording session to follow new steps, diffs,
+  commands, turns, and loop/rule marks in real time. A session whose recorder
+  was killed shows as `unfinished`.
+- **Tabs (`1`–`5` or `tab` / `shift+tab`):**
+  - `1` **Timeline:** file steps and actions; `v` reveals assistant replies (`said`), `thought`, reads, searches, and other tools.
+  - `2` **Files:** net session diff per file.
+  - `3` **Rules:** broken repo rules; `enter` jumps to the offending step.
+  - `4` **Loops:** loop findings; `enter` jumps to the first step/action involved.
+  - `5` **Turns:** per-turn breakdown of prompt, assistant replies, thinking, tokens, cost, and causal `(via <tool>)` file links.
+- **Navigation:** `↑↓` / `j`/`k` move, `J`/`K` or `ctrl+d`/`ctrl+u` scroll the split preview pane, `p` toggles split preview, `enter` opens full-screen diff/details, `d` opens full session diff, `esc` goes back, `q` quits.
 
 `tracelet tui 3` opens session 3 directly. Outside a git repo, use
 `tracelet tui --all`.
 
-The step diffs come from the timeline's git blobs, so `tracelet diff 3 --step 2`
-prints the same thing without the TUI.
-
 ## Web UI
 
-`tracelet view` serves the same browser in your web browser, at
-`http://127.0.0.1:4317`:
+`tracelet view` serves the same browser at `http://127.0.0.1:4317`:
 
 - **Sessions:** every session in the repo with its possible loops and broken
-  rules, newest first, plus the last 7 days' runs, lines changed and spend.
-  It refreshes every 2 seconds, so a session you start in another terminal
-  appears while you watch, marked `recording`. `a` (or "all repos") lists
-  every repo.
-- **Live sessions:** open one that is still recording and it updates every
-  second: steps, diffs, changes so far, and loop and rule findings appear as
-  the agent works, and the selection follows the newest step unless you move
-  it. It switches to the final report when the agent exits. A session whose
-  recorder was killed shows as `unfinished`.
-- **Session:** the timeline with each step's diff beside it; files with their
-  net change; loop and rule findings that link to the steps involved; and the
-  full diff (`d`). `v` shows reads, searches and other tool calls.
-- Keys: `j`/`k` move, `enter` opens, `tab` or `1`–`4` switch tabs, `esc` goes
-  back, `t` toggles the light and dark themes.
+  rules, newest first, plus the last 7 days' runs, lines changed, and spend.
+  Refreshes every 2 seconds; `a` (or "all repos") lists every repo.
+- **Live sessions:** open a recording session and steps, diffs, changes so far,
+  turns, and findings appear live every second.
+- **Session tabs (`1`–`5` or `tab`):**
+  - **Timeline:** each step's diff beside the list (with clickable `via <tool>` causal tags), plus action detail panels showing error output, subagent IDs, tokens, and cost. `v` shows assistant replies, reasoning, reads, searches, and other tools.
+  - **Files:** net change diff per file.
+  - **Loops & Rules:** finding cards with jump links into the timeline.
+  - **Turns:** turn cards (`#/s/:id/turns`) with per-turn duration, tokens, cost, assistant replies, collapsible reasoning blocks, and jump links to steps and commands.
+  - **Full diff (`d`):** the whole session's unified diff.
+- **Keys:** `j`/`k` move, `enter` opens, `tab` or `1`–`5` switch tabs, `v` toggles all tools, `d` opens full diff, `esc` goes back, `t` toggles light/dark theme.
 
-`tracelet view 3` opens session 3. `--port` picks the port (if 4317 is taken
-and you didn't ask for it, a free one is used), `--no-open` skips opening the
-browser, and `--all` starts on every repo, which also works outside a git repo.
+`tracelet view 3` opens session 3. `--port` picks the port (falling back to a
+free port if 4317 is busy), `--no-open` skips launching the browser, and `--all`
+lists every repo (works outside a git repo).
 
-It listens on 127.0.0.1 only, refuses requests addressed to any other host
-name, and loads nothing from the network: fonts and code are in the binary.
-
-## Install
-
-With Homebrew (macOS and Linux):
-
-```bash
-brew install --cask dyeyyyccc/tap/tracelet
-```
-
-With Go 1.26+:
-
-```bash
-go install github.com/dyeyyyccc/tracelet@latest
-```
-
-Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
-[releases page](https://github.com/dyeyyyccc/tracelet/releases), or build from
-source: `make build` puts the binary in `bin/tracelet`.
-
-Requires `git` on your `PATH`.
-
-## How it works
-
-1. **Before** the agent starts, tracelet stages your whole working tree
-   (tracked and untracked files, respecting `.gitignore`) into a *temporary*
-   git index and writes it as a commit.
-2. **During** the run, tracelet watches the repo for file changes. When a file
-   has been quiet for 300ms, its content is stored as a git blob and diffed
-   against the previous version, so every step gets its own `+/-` counts.
-   Bursts of writes collapse into one step; `touch` and temp files that come
-   and go are dropped. `.git` and gitignored paths (like `node_modules/`) are
-   never watched.
-3. The agent runs normally, attached to your terminal. Ctrl+C goes to the
-   agent; tracelet stays alive to finish recording.
-4. **After** it exits, tracelet takes a second snapshot and stores the changed
-   files and the timeline in SQLite. The per-step file contents are pinned
-   under `refs/tracelet/<id>/timeline` so `git gc` keeps them.
-
-Your index, branches, stash and files are never modified. Snapshots are
-ordinary commits kept alive by refs under `refs/tracelet/<id>/{before,after}`,
-so `git gc` won't prune them, and a normal `git push` won't send them.
-
-tracelet exits with the wrapped command's exit code, so it's safe in scripts.
-
-### Limits of the timeline
-
-- It shows *file* changes. Prompts, commands and tokens come from the agent's
-  transcript when tracelet can read it (see [Transcripts](#transcripts)), not
-  from the watcher.
-- On Linux each watched directory uses one inotify watch. Very large repos may
-  need a higher `fs.inotify.max_user_watches`. On macOS the watcher holds a
-  file descriptor per watched file. If the watcher can't start, tracelet warns
-  and records the session without a timeline.
-- `--no-watch` turns the timeline off and keeps only the before/after diff.
+It binds `127.0.0.1` only, rejects requests for any other host header, and loads
+nothing from the network: fonts and assets are embedded in the binary.
 
 ## Transcripts
 
-After the agent exits, tracelet looks for transcripts written during the
-session and merges them into the timeline: prompts, shell commands with exit
-codes and durations, file edits, and (with `-v`) reads, searches and other
-tool calls. Token usage and cost appear in `show` and `ls`.
+During and after a session, tracelet reads matching transcripts and merges them
+into the timeline and turns: human prompts, assistant replies and thinking
+blocks, shell commands with exit codes, durations and error snippets, file
+edits, subagent actions, token usage, and cost.
 
 | Agent | How |
 |---|---|
-| **Claude Code** | Read from `~/.claude/projects/*/*.jsonl` (or `$CLAUDE_CONFIG_DIR`). Matched to the session by time window and the repo the agent worked in. Cost is Claude Code's own figure. |
-| **Anything else** (Capy, scripts, hooks) | Append JSON lines to the file in `$TRACELET_EVENTS`, which tracelet sets for the wrapped command. |
+| **Claude Code & Claude Desktop (Code)** | Read from `~/.claude/projects/*/*.jsonl` and `projects/*/*/subagents/*.jsonl` (or `$CLAUDE_CONFIG_DIR`). Matched by time window and repo path (resolving symlinks). Cost uses Claude's `cost-state` deltas. |
+| **Anything else** (Capy, scripts, hooks) | Append JSON lines to `$TRACELET_EVENTS`, which `tracelet run` sets for the wrapped command. |
 
 ```bash
 # from inside an agent, wrapper or hook:
-echo '{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"at":"'"$(date -u +%FT%TZ)"'"}' >> "$TRACELET_EVENTS"
-echo '{"model":"my-model","input_tokens":1200,"output_tokens":300,"cost_usd":0.004}' >> "$TRACELET_EVENTS"
+echo '{"kind":"command","summary":"go test ./...","exit_code":1,"duration_ms":3200,"output":"FAIL TestLogin","subagent":"tester","at":"'"$(date -u +%FT%TZ)"'"}' >> "$TRACELET_EVENTS"
+echo '{"kind":"reply","summary":"Fixed login check","input_tokens":1200,"output_tokens":300,"cost_usd":0.004,"at":"'"$(date -u +%FT%TZ)"'"}' >> "$TRACELET_EVENTS"
 ```
 
-Fields: `at` (RFC 3339, recommended), `agent`, `kind` (`prompt`, `command`,
-`edit`, `read`, `search`, `tool`), `tool`, `summary`, `path`, `failed`,
-`exit_code`, `duration_ms`, `model`, `input_tokens`, `output_tokens`,
-`cache_read_tokens`, `cache_write_tokens`, `cost_usd`. `$TRACELET_SESSION`
-holds the session ID.
+| Field | Notes |
+|---|---|
+| `at` | RFC 3339 timestamp (recommended; defaults to session end) |
+| `agent` | Agent name shown by tracelet (first non-empty value wins) |
+| `kind` | `prompt`, `reply`, `thought`, `command`, `edit`, `read`, `search`, `tool` |
+| `tool`, `summary`, `path` | What happened (`path` may be absolute or repo-relative) |
+| `failed`, `exit_code`, `duration_ms` | Outcome (`exit_code != 0` implies `failed`) |
+| `output` | Bounded output snippet (up to 4 KB, e.g. stderr on failure or full reply text) |
+| `subagent` | Subagent name or ID when the action came from a subagent |
+| `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` | Model, token usage, and cost (lines without `kind` contribute usage/cost only) |
 
-`tracelet rescan [id]` reads Claude Code transcripts again for a session, for
-example one recorded with an older version of tracelet.
+`$TRACELET_SESSION` holds the session ID. `tracelet rescan [id]` re-reads
+Claude Code transcripts for an existing session (preserving `$TRACELET_EVENTS`
+entries).
 
 Limits: if two Claude Code sessions work in the same repo at the same time,
-both are attributed to the tracelet session. Codex, Aider and others need the
-events file until they have a reader.
+both match the session window. Codex, Aider and others need `$TRACELET_EVENTS`
+until they have native readers.
+
+## How it works
+
+1. **Before** the session starts, tracelet copies `.git/index` (preserving its
+   mtime so git's racy-git check stays accurate) into a *temporary* git index,
+   stages your whole working tree (tracked and untracked files, respecting
+   `.gitignore`), and writes a commit.
+2. **During** the session, tracelet watches non-ignored directories via
+   `fsnotify`. When a file stays quiet for 300ms, its content is stored as a
+   git blob and diffed against its previous version for per-step `+/-` counts.
+   Write bursts collapse into one step; `touch` and ephemeral temp files are
+   dropped. `.git` and gitignored paths (such as `node_modules/`) are skipped.
+3. With `tracelet run`, the agent stays attached to your terminal and receives
+   `Ctrl+C` directly; tracelet stays alive to finish recording and exits with
+   the wrapped command's exit code. With `tracelet watch`, `Ctrl+C` cleanly
+   ends the watch session.
+4. **After** the session ends, tracelet takes a second snapshot, saves changed
+   files and timeline steps to SQLite, pins per-step blobs under
+   `refs/tracelet/<id>/timeline`, collects transcripts, and prints broken rules,
+   possible loops, and the summary.
+
+Your git index, branches, stash, and working tree are never modified. Snapshots
+are ordinary commits pinned under `refs/tracelet/<id>/{before,after}`, so
+`git gc` keeps them and `git push` ignores them.
+
+### Limits of the timeline
+
+- The file watcher records *file* changes. Prompts, assistant reasoning,
+  commands, error outputs, tokens, and cost come from agent transcripts (see
+  [Transcripts](#transcripts)).
+- On Linux each watched directory uses one inotify watch; large repos may need
+  a higher `fs.inotify.max_user_watches`. On macOS `kqueue` holds a file
+  descriptor per watched entry. If the watcher cannot start, tracelet warns and
+  still records before/after snapshots and transcripts.
+- In `tracelet run`, `--no-watch` disables the live file timeline and records
+  only the before/after diff.
 
 ## Storage
 
 Sessions live in `~/.local/share/tracelet/tracelet.db` (or
-`$XDG_DATA_HOME/tracelet/`). Set `TRACELET_DB` to use a different file.
+`$XDG_DATA_HOME/tracelet/`). Set `TRACELET_DB` to use a different database path.
+Existing databases migrate automatically when you upgrade tracelet.
 
 To remove all snapshot refs from a repo:
 
@@ -341,16 +467,19 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 ## Roadmap
 
 - [x] `run` / `ls` / `show` / `diff` with before/after git snapshots
-- [x] File-change timeline during a session (fsnotify)
-- [x] Parse agent transcripts (Claude Code, plus an open events format)
-- [ ] Readers for Codex CLI and Aider transcripts
-- [x] Loop detection: reverts, same-line rewrites, ping-pong, churn
-- [x] Interactive TUI (Bubble Tea)
+- [x] `tracelet watch` for GUI and IDE agents (Claude Desktop, Cursor, Windsurf)
+- [x] File-change timeline during a session (`fsnotify` + git blobs)
+- [x] Agent transcripts: Claude Code (including subagents, failure outputs, reasoning, per-turn cost) and `$TRACELET_EVENTS`
+- [x] Turn grouping & causal action → file-step attribution
+- [x] Loop detection: reverts, same-line rewrites, ping-pong, churn, repeated failing commands (`same error`)
+- [x] Interactive TUI (Bubble Tea) with split-pane live preview & `Turns` tab
 - [x] Repo rules (`.tracelet.yml`)
-- [x] Live alerts while the agent runs, to you and to the agent (Claude Code hook)
-- [x] Follow a running session live in the TUI and the web UI
+- [x] Live alerts while the agent runs, to you and to Claude Code (`tracelet hook`)
+- [x] Follow a running session live in the TUI and web UI
 - [x] `tracelet view`: local web UI in TypeScript
 - [x] Releases via GoReleaser and Homebrew
+- [ ] Expanded silent-failure detectors (bad tool calls, lost context, stall spirals)
+- [ ] Native transcript readers for Codex CLI and Aider, plus local OTLP receiver
 
 ## Development
 
@@ -360,76 +489,65 @@ make build
 ```
 
 The web UI is TypeScript in `web/`, bundled with esbuild into
-`internal/web/dist/`, which is committed so `go install` needs no Node.
-After changing `web/`, rebuild it with Node 22+:
+`internal/web/dist/` (committed so `go install` needs no Node). After changing
+`web/`, rebuild with Node 22+:
 
 ```bash
-make web          # npm ci, typecheck, tests, build
+make web                  # npm ci, typecheck, tests, build
 cd web && npm run watch   # rebuild on save while developing
 ```
 
-Its look comes from a design canvas in Doop ("tracelet view — web UI"):
-the tokens at the top of `web/src/styles.css` and the builders in
-`web/src/ui.ts` match the canvas's tokens and components.
+### Docs and website
+
+The landing page and docs live in `site/` (Next.js static export, published to
+GitHub Pages on pushes to `main` touching `site/` or `README.md`):
+
+```bash
+make site-dev     # http://localhost:3000
+make site         # npm ci, typecheck, static export into site/out (+ llms.txt)
+```
+
+- **Docs pages** are generated directly from this `README.md` (split at `##`
+  headings by `site/lib/docs.ts`), so edit `README.md` rather than duplicating
+  prose in `site/`.
+- **Command reference** is generated from Cobra into `site/content/commands.json`.
+  After changing any command, flag, or help text, run `make docs-ref` (CI's
+  `TestReference` fails until you do).
+- **LLM docs:** `site` builds `llms.txt` and `llms-full.txt` alongside the
+  static export so AI coding agents can read the docs cleanly.
 
 ### Releasing
 
 Releases are built by [GoReleaser](https://goreleaser.com) from
 `.goreleaser.yaml`. Pushing a version tag runs `.github/workflows/release.yml`,
-which tests, builds binaries for Linux, macOS and Windows (amd64 and arm64),
-and publishes a GitHub release with a changelog grouped by `feat:` / `fix:`:
+which tests, builds binaries for Linux, macOS, and Windows (amd64/arm64), and
+publishes a GitHub release + Homebrew cask to
+[dyeyyyccc/homebrew-tap](https://github.com/dyeyyyccc/homebrew-tap):
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-CI builds every target the same way on each push (without publishing), so a
-broken release config shows up early. `make release-snapshot` does the same
-locally if GoReleaser is installed.
+`make release-snapshot` runs a local dry run without publishing.
 
-The Homebrew cask is published to
-[dyeyyyccc/homebrew-tap](https://github.com/dyeyyyccc/homebrew-tap). That needs
-the tap repo and a `HOMEBREW_TAP_GITHUB_TOKEN` Actions secret: a fine-grained
-personal access token with *Contents: read and write* on the tap repo. Without
-the secret, releases still happen and the tap is skipped.
-
-The landing page is a Next.js app in `site/`, designed on the same canvas
-(page "Landing page"). It is exported as static files, and
-`.github/workflows/pages.yml` publishes it to GitHub Pages on every push to
-`main` that touches `site/`. Its screenshots come from an example repo, not a
-real project.
-
-```bash
-make site-dev     # http://localhost:3000
-make site         # npm ci, typecheck, static export into site/out
-```
-
-The docs pages on the site are this README, split at its `##` headings when
-the site is built, so edit the README rather than the site. `site/lib/docs.ts`
-maps each section to a page and sidebar group; a new section shows up on its
-own under "More". Links to `#anchors` keep working across pages. The command
-reference is generated from the CLI into `site/content/commands.json`: after
-changing a command, a flag or its help text, run `make docs-ref` (a test fails
-until you do).
-
-Layout:
+### Layout
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, ls, show, diff, rescan, rules, hook, tui, view)
+cmd/                        cobra commands (run, watch, ls, show, diff, rescan, rules, hook, tui, view)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
-internal/loops/             loop detection over the timeline
+internal/loops/             loop detection over the timeline and commands
 internal/rules/             repo rules from .tracelet.yml
 internal/live/              live loop and rule alerts during a session
 internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
-internal/store/             SQLite persistence (pure Go, no cgo)
-internal/report/            loads a session and builds its timeline, loops and diffs
-internal/tui/               interactive browser (Bubble Tea)
+internal/store/             SQLite persistence and schema migrations (pure Go, no cgo)
+internal/report/            merged timeline, turns, causal links, loops, rules and diffs
+internal/tui/               interactive browser (Bubble Tea) with split-pane live preview
 internal/web/               `view`'s HTTP server and JSON API; embeds dist/
 web/                        the web UI (TypeScript, built into internal/web/dist)
-site/                       the landing page (Next.js), published to GitHub Pages
+site/                       the landing page & docs (Next.js), published to GitHub Pages
 internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```

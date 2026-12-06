@@ -4,7 +4,7 @@
   "description": "tracelet's landing page. Exported as static files to out/ and published to GitHub Pages.",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && node scripts/gen-llms.mjs",
     "check": "next typegen && tsc --noEmit"
   },
   "dependencies": {

@@ -100,7 +100,9 @@ export function DocsShell({ slug, title, group, toc, editUrl, source, children }
           <div className="prose">{children}</div>
           <div className="docs-foot">
             <span>{source}</span>
-            <a href={editUrl}>Edit on GitHub ↗</a>
+            <span>
+              <a href={`${process.env.BASE_PATH ?? ''}/llms.txt`}>llms.txt</a> · <a href={editUrl}>Edit on GitHub ↗</a>
+            </span>
           </div>
           <nav className="pagers" aria-label="Previous and next page">
             {prev ? <Pager slug={prev.slug} title={prev.title} dir="prev" /> : <span />}

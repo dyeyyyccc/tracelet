@@ -21,16 +21,19 @@ export type TocEntry = { id: string; text: string; depth: 2 | 3 };
 
 type NavEntry = { heading: string; slug: string; group: string; title?: string };
 
-/** The README's "## " headings, in sidebar order. */
+/** The README's "## " headings, organized by Diataxis (Getting started → How-to → Explanation → Reference). */
 const NAV: NavEntry[] = [
   { heading: '', slug: '', group: 'Getting started', title: 'Introduction' },
   { heading: 'Install', slug: 'install', group: 'Getting started' },
-  { heading: 'How it works', slug: 'how-it-works', group: 'Getting started' },
-  { heading: 'Loop detection', slug: 'loop-detection', group: 'Features' },
-  { heading: 'Repo rules', slug: 'repo-rules', group: 'Features' },
-  { heading: 'Transcripts', slug: 'transcripts', group: 'Features' },
-  { heading: 'Interactive TUI', slug: 'tui', group: 'Features' },
-  { heading: 'Web UI', slug: 'web-ui', group: 'Features' },
+  { heading: 'Quickstart', slug: 'quickstart', group: 'Getting started' },
+  { heading: 'Watch GUI and IDE agents', slug: 'watch', group: 'How-to guides' },
+  { heading: 'Turns, reasoning, and cost', slug: 'turns', group: 'How-to guides' },
+  { heading: 'Loop detection', slug: 'loop-detection', group: 'How-to guides' },
+  { heading: 'Repo rules', slug: 'repo-rules', group: 'How-to guides' },
+  { heading: 'Interactive TUI', slug: 'tui', group: 'How-to guides' },
+  { heading: 'Web UI', slug: 'web-ui', group: 'How-to guides' },
+  { heading: 'Transcripts', slug: 'transcripts', group: 'How-to guides' },
+  { heading: 'How it works', slug: 'how-it-works', group: 'Explanation' },
   { heading: 'Storage', slug: 'storage', group: 'Reference' },
   { heading: 'Roadmap', slug: 'roadmap', group: 'Project' },
   { heading: 'Development', slug: 'development', group: 'Project' },
@@ -42,7 +45,7 @@ const SKIP = new Set(['License']);
 /** Pages that are not README sections. */
 export const COMMANDS = { slug: 'commands', title: 'Commands', group: 'Reference' } as const;
 
-export const GROUPS = ['Getting started', 'Features', 'Reference', 'Project', 'More'];
+export const GROUPS = ['Getting started', 'How-to guides', 'Explanation', 'Reference', 'Project', 'More'];
 
 type Section = { heading: string; body: string };
 
