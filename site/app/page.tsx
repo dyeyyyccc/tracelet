@@ -32,13 +32,13 @@ function Hero() {
   return (
     <>
       <section className="wrap hero">
-        <div className="eyebrow">For Claude Code, Codex, Aider — or any command</div>
+        <div className="eyebrow">For Claude Code, Claude Desktop, Cursor, Codex — or any command</div>
         <h1>
           See what your coding agent <em>actually</em> did to your codebase.
         </h1>
         <p className="lead">
-          tracelet wraps an agent session and records <b>every file it touched, step by step</b>. It reads the transcript for prompts, commands
-          and cost, and flags the moments the agent was <b>going in circles</b> or <b>breaking your repo’s rules</b>.
+          tracelet records agent sessions—wrapping CLI agents or watching GUI/IDE tools—capturing <b>every file touched, step by step</b>,
+          alongside <b>turns, reasoning, error outputs and cost</b>, while flagging <b>loops</b> and <b>broken repo rules</b> live.
         </p>
         <div className="actions">
           <Command command={installCommand} />
@@ -69,11 +69,12 @@ function HowItWorks() {
       <div className="wrap">
         <div className="eyebrow">How it works</div>
         <h2 className="h2">
-          Put <code>tracelet run --</code> in front of your agent. That’s the setup.
+          Wrap a CLI with <code>tracelet run --</code>, or watch a GUI agent with <code>tracelet watch</code>.
         </h2>
         <div className="cols">
-          <Step num="01" title="Wrap the session" command="tracelet run -- claude">
-            Before the agent starts, tracelet snapshots your working tree. While it runs, every file write becomes a step with its own diff.
+          <Step num="01" title="Record the session" command="tracelet run -- claude">
+            Before the agent starts, tracelet snapshots your working tree. Every file write becomes a step with its own diff, linked to the
+            turn and tool that caused it. Use <code>tracelet watch</code> for Claude Desktop or Cursor.
           </Step>
           <Step num="02" title="Watch it live" command="tracelet view">
             Open a session while the agent works: each new step, its diff and any loop or rule mark appear within a second. Finished
