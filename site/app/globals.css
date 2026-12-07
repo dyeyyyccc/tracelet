@@ -173,6 +173,14 @@ code.i {
 .cmd .cp:hover { background: var(--color-sunken); color: var(--color-ink); }
 .cmd .cp[data-done] { color: var(--color-accent); }
 
+/* Too narrow for the whole command on one line: wrap it at its spaces
+   rather than hide the end of what you'd paste. */
+@media (max-width: 640px) {
+  .cmd { height: auto; min-height: 44px; align-items: flex-start; padding: 5px 6px 5px 16px; line-height: 22px; }
+  .cmd .pr, .cmd code { padding-top: 6px; padding-bottom: 6px; }
+  .cmd code { white-space: normal; overflow-wrap: anywhere; }
+}
+
 /* ---------- Button ---------- */
 
 .btn {

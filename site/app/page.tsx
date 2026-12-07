@@ -2,6 +2,7 @@
 // page "Landing page". The screenshots and terminal output are real
 // tracelet output from an example repo, not a real project.
 
+import Link from 'next/link';
 import { Button, Fact, Pane, PatternRow, Step, Terminal } from '@/components/blocks';
 import { Command } from '@/components/command';
 import { Screenshot } from '@/components/screenshot';
@@ -45,7 +46,8 @@ function Hero() {
           <Button href={repoUrl}>View on GitHub</Button>
         </div>
         <p className="note">
-          <a href={licenseUrl}>Open source, MIT</a> · one Go binary · no account, server or cloud · needs git
+          <a href={licenseUrl}>Open source, MIT</a> · one Go binary · no account, server or cloud · needs git ·{' '}
+          <Link href="/docs/install/">Go, Windows and other installs</Link>
         </p>
       </section>
 
