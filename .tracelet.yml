@@ -1,0 +1,4 @@
+rules:
+  - name: protected-fixture
+    paths: ["pr-demo/protected.txt"]
+    message: This fixture is generated; change the generator instead.
