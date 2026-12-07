@@ -29,6 +29,9 @@ type Session struct {
 	ExitCode  *int
 	BeforeSHA string
 	AfterSHA  string
+	// Branch is the git branch checked out when the session started; ""
+	// for a detached HEAD or a session recorded before tracelet kept it.
+	Branch string
 
 	FilesChanged int
 	Insertions   int
@@ -247,24 +250,30 @@ func Open(path string) (*Store, error) {
 
 // migrate adds columns introduced after the initial schema to existing DBs.
 func migrate(db *sql.DB) error {
-	cols, err := tableColumns(db, "actions")
-	if err != nil {
-		return err
-	}
 	add := []struct {
-		col string
-		ddl string
+		table string
+		col   string
+		ddl   string
 	}{
-		{"output", `ALTER TABLE actions ADD COLUMN output TEXT NOT NULL DEFAULT ''`},
-		{"subagent", `ALTER TABLE actions ADD COLUMN subagent TEXT NOT NULL DEFAULT ''`},
-		{"input_tokens", `ALTER TABLE actions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0`},
-		{"output_tokens", `ALTER TABLE actions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0`},
-		{"cache_read_tokens", `ALTER TABLE actions ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0`},
-		{"cache_write_tokens", `ALTER TABLE actions ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0`},
-		{"cost_usd", `ALTER TABLE actions ADD COLUMN cost_usd REAL`},
+		{"sessions", "branch", `ALTER TABLE sessions ADD COLUMN branch TEXT NOT NULL DEFAULT ''`},
+		{"actions", "output", `ALTER TABLE actions ADD COLUMN output TEXT NOT NULL DEFAULT ''`},
+		{"actions", "subagent", `ALTER TABLE actions ADD COLUMN subagent TEXT NOT NULL DEFAULT ''`},
+		{"actions", "input_tokens", `ALTER TABLE actions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"actions", "output_tokens", `ALTER TABLE actions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"actions", "cache_read_tokens", `ALTER TABLE actions ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"actions", "cache_write_tokens", `ALTER TABLE actions ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0`},
+		{"actions", "cost_usd", `ALTER TABLE actions ADD COLUMN cost_usd REAL`},
 	}
+	cols := map[string]map[string]bool{}
 	for _, m := range add {
-		if cols[m.col] {
+		if cols[m.table] == nil {
+			c, err := tableColumns(db, m.table)
+			if err != nil {
+				return err
+			}
+			cols[m.table] = c
+		}
+		if cols[m.table][m.col] {
 			continue
 		}
 		if _, err := db.Exec(m.ddl); err != nil {
@@ -307,8 +316,8 @@ func (s *Store) Start(sess *Session) error {
 		return err
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO sessions (repo, cwd, command, label, started_at, before_sha) VALUES (?, ?, ?, ?, ?, ?)`,
-		sess.Repo, sess.Cwd, string(cmd), sess.Label, sess.StartedAt.UnixMilli(), sess.BeforeSHA,
+		`INSERT INTO sessions (repo, cwd, command, label, started_at, before_sha, branch) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		sess.Repo, sess.Cwd, string(cmd), sess.Label, sess.StartedAt.UnixMilli(), sess.BeforeSHA, sess.Branch,
 	)
 	if err != nil {
 		return err
@@ -389,7 +398,7 @@ func (s *Store) AddEvent(sessionID int64, seq int, e Event) error {
 }
 
 const selectSession = `SELECT id, repo, cwd, command, label, started_at, ended_at, exit_code,
-	before_sha, after_sha, files_changed, insertions, deletions,
+	before_sha, after_sha, files_changed, insertions, deletions, branch,
 	(SELECT SUM(cost_usd) FROM transcripts t WHERE t.session_id = sessions.id),
 	(SELECT seen_at FROM live l WHERE l.session_id = sessions.id)
 	FROM sessions`
@@ -601,7 +610,7 @@ func scanSession(row scanner) (*Session, error) {
 		seenMs    sql.NullInt64
 	)
 	if err := row.Scan(&sess.ID, &sess.Repo, &sess.Cwd, &cmd, &sess.Label, &startedMs, &endedMs, &exitCode,
-		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions, &cost, &seenMs); err != nil {
+		&sess.BeforeSHA, &sess.AfterSHA, &sess.FilesChanged, &sess.Insertions, &sess.Deletions, &sess.Branch, &cost, &seenMs); err != nil {
 		return nil, err
 	}
 	if seenMs.Valid {

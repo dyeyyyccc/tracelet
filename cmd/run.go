@@ -147,7 +147,7 @@ func recordSession(cfg sessionConfig) error {
 	// measure the agent, not tracelet.
 	sess := &store.Session{
 		Repo: repo, Cwd: cwd, Command: cfg.command, Label: cfg.label,
-		StartedAt: time.Now(), BeforeSHA: before,
+		StartedAt: time.Now(), BeforeSHA: before, Branch: snapshot.Branch(repo),
 	}
 	if err := st.Start(sess); err != nil {
 		stopWatching()

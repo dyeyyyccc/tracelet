@@ -32,6 +32,7 @@ const NAV: NavEntry[] = [
   { heading: 'Repo rules', slug: 'repo-rules', group: 'How-to guides' },
   { heading: 'Interactive TUI', slug: 'tui', group: 'How-to guides' },
   { heading: 'Web UI', slug: 'web-ui', group: 'How-to guides' },
+  { heading: 'Pull request summaries', slug: 'pr-summaries', group: 'How-to guides' },
   { heading: 'Transcripts', slug: 'transcripts', group: 'How-to guides' },
   { heading: 'How it works', slug: 'how-it-works', group: 'Explanation' },
   { heading: 'Storage', slug: 'storage', group: 'Reference' },

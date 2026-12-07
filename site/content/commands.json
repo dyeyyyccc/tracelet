@@ -77,6 +77,41 @@
     ]
   },
   {
+    "path": "tracelet pr",
+    "usage": "tracelet pr [session-id...] [flags]",
+    "short": "Summarize this branch's agent sessions for its pull request",
+    "long": "Writes a Markdown summary of the agent sessions behind the current branch:\ntime and cost, broken repo rules, possible loops, commands that failed\nbefore passing, and a short timeline of each session. By default it is\nprinted, so you can read it first: it includes your prompts and the\ncommands the agent ran (--hide-prompts leaves prompts out).\n\n--post puts it on the branch's pull request with the GitHub CLI (gh),\nand later runs update that same comment instead of adding another.\n\nSessions are the ones recorded on this branch. Sessions recorded before\ntracelet kept branch names are matched by history: they count if they\nstarted on a commit this branch is built on, after it forked from the\nbase branch. Name session IDs to choose them yourself.",
+    "example": "tracelet pr                  # print the summary for this branch\ntracelet pr --post           # post or update it on the branch's PR\ntracelet pr 12 14 --post     # just these sessions\ntracelet pr --base develop   # the branch forked from develop",
+    "flags": [
+      {
+        "name": "base",
+        "type": "string",
+        "usage": "the branch the PR merges into (default: the PR's base, else the repo's default branch)"
+      },
+      {
+        "name": "hide-prompts",
+        "type": "bool",
+        "usage": "leave out prompts and session labels"
+      },
+      {
+        "name": "max-steps",
+        "type": "int",
+        "default": "30",
+        "usage": "timeline rows per session"
+      },
+      {
+        "name": "post",
+        "type": "bool",
+        "usage": "post the summary on the pull request (needs gh), updating tracelet's earlier comment"
+      },
+      {
+        "name": "pr",
+        "type": "int",
+        "usage": "the pull request number (default: the current branch's PR)"
+      }
+    ]
+  },
+  {
     "path": "tracelet rescan",
     "usage": "tracelet rescan [session-id]",
     "short": "Look for agent transcripts again for a session (default: latest)",

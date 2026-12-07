@@ -51,6 +51,16 @@ func RepoRoot(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// Branch returns the short name of the branch checked out in the repo at
+// root, or "" for a detached HEAD.
+func Branch(root string) string {
+	out, err := git(root, nil, "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // Take snapshots the full working tree of the repo at root and returns the
 // commit SHA. message becomes the commit message.
 func Take(root, message string) (string, error) {

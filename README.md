@@ -23,6 +23,7 @@ tracelet diff 3 -- internal/auth             # full diff of session 3, filtered 
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
 tracelet tui                                 # interactive TUI with split-pane live preview
 tracelet view                                # local web UI at http://127.0.0.1:4317
+tracelet pr --post                           # summarize this branch's sessions on its pull request
 tracelet rules                               # validate this repo's .tracelet.yml
 tracelet hook install                        # let Claude Code hear about loops as they happen
 ```
@@ -379,6 +380,50 @@ lists every repo (works outside a git repo).
 It binds `127.0.0.1` only, rejects requests for any other host header, and loads
 nothing from the network: fonts and assets are embedded in the binary.
 
+## Pull request summaries
+
+`tracelet pr` writes a Markdown summary of the agent sessions behind the current
+branch, for its pull request, so reviewers see how a change was made and not
+just the final diff:
+
+```
+### tracelet: how this change was made
+
+**2 agent sessions** on `fix-discount` · 14m32s · $0.84 · claude-code (…) · 3 files touched (+41 −12)
+
+> [!CAUTION]
+> **1 broken repo rule** (`.tracelet.yml`)
+> - `tests-are-the-spec`: `cart_test.go`: modified — Fix the code, not the tests.
+
+**Worth a look**
+- ↻ `cart.go`: line 9 rewritten 4 times in a row
+- ✓ `go test ./...` failed 3 times before passing
+
+| Session | Task | Agent | Time | Changes | Commands | Exit | Cost |
+…plus a collapsed timeline per session
+```
+
+```bash
+tracelet pr                  # print it for this branch (read it first)
+tracelet pr --post           # post it on the branch's PR, or update tracelet's earlier comment
+tracelet pr 12 14 --post     # just these sessions
+tracelet pr --hide-prompts   # leave out prompts and session labels
+```
+
+- **Which sessions:** the ones recorded on the current branch. Sessions recorded
+  before tracelet kept branch names are matched by history: they count if they
+  started on a commit the branch is built on, after it forked from the base
+  branch (the PR's base, else `--base`, else the repo's default branch).
+- **Posting** uses the [GitHub CLI](https://cli.github.com) (`gh auth login`
+  once). Run it again after more sessions and it edits the same comment. It
+  never touches other people's comments.
+- **Privacy:** sessions stay on your machine; only the summary is posted. It
+  includes your prompts and the commands the agent ran, so read it before
+  posting, or use `--hide-prompts`. `@mentions` and `#123` in prompts are
+  written as code, so they don't notify anyone or link issues.
+- Long summaries are trimmed to fit GitHub's comment limit: fewer timeline rows
+  first, then no timelines.
+
 ## Transcripts
 
 During and after a session, tracelet reads matching transcripts and merges them
@@ -478,6 +523,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] Follow a running session live in the TUI and web UI
 - [x] `tracelet view`: local web UI in TypeScript
 - [x] Releases via GoReleaser and Homebrew
+- [x] `tracelet pr`: summarize a branch's agent sessions on its pull request
 - [ ] Expanded silent-failure detectors (bad tool calls, lost context, stall spirals)
 - [ ] Native transcript readers for Codex CLI and Aider, plus local OTLP receiver
 
@@ -535,7 +581,7 @@ git push origin v0.2.0
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, watch, ls, show, diff, rescan, rules, hook, tui, view)
+cmd/                        cobra commands (run, watch, ls, show, diff, pr, rescan, rules, hook, tui, view)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline and commands
@@ -543,6 +589,7 @@ internal/rules/             repo rules from .tracelet.yml
 internal/live/              live loop and rule alerts during a session
 internal/transcript/        agent transcript readers (Claude Code, $TRACELET_EVENTS)
 internal/store/             SQLite persistence and schema migrations (pure Go, no cgo)
+internal/prsummary/         `pr`'s Markdown summary and which sessions belong to a branch
 internal/report/            merged timeline, turns, causal links, loops, rules and diffs
 internal/tui/               interactive browser (Bubble Tea) with split-pane live preview
 internal/web/               `view`'s HTTP server and JSON API; embeds dist/
