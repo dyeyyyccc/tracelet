@@ -11,7 +11,9 @@ package prsummary
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,8 +120,8 @@ func headline(reps []*report.Report, o Options) string {
 		priced    bool
 		files     = map[string]bool{}
 		ins, dels int
-		agents    []string
-		seenAgent = map[string]bool{}
+		agents    []string                // in first-seen order
+		models    = map[string][]string{} // agent → its models
 	)
 	for _, r := range reps {
 		s := r.Session
@@ -133,10 +135,16 @@ func headline(reps []*report.Report, o Options) string {
 		}
 		ins += max(s.Insertions, 0)
 		dels += max(s.Deletions, 0)
-		for _, a := range agentNames(r) {
-			if !seenAgent[a] {
-				seenAgent[a] = true
+		if sum := r.Summary(); len(sum.Agents) > 0 {
+			a := strings.Join(sum.Agents, ", ")
+			if _, ok := models[a]; !ok {
 				agents = append(agents, a)
+				models[a] = nil
+			}
+			for _, m := range sum.Models {
+				if !slices.Contains(models[a], m) {
+					models[a] = append(models[a], m)
+				}
 			}
 		}
 	}
@@ -149,7 +157,11 @@ func headline(reps []*report.Report, o Options) string {
 		parts = append(parts, format.Cost(cost))
 	}
 	if len(agents) > 0 {
-		parts = append(parts, text(strings.Join(agents, ", ")))
+		names := make([]string, len(agents))
+		for i, a := range agents {
+			names[i] = withModels(a, models[a])
+		}
+		parts = append(parts, text(strings.Join(names, ", ")))
 	}
 	parts = append(parts, fmt.Sprintf("%d %s touched (+%d −%d)", len(files), format.Plural(len(files), "file", "files"), ins, dels))
 	return strings.Join(parts, " · ")
@@ -157,19 +169,22 @@ func headline(reps []*report.Report, o Options) string {
 
 // findings gathers the lines for the broken-rules, loops and retries
 // sections, each naming its session.
+//
+// The same finding in several sessions (a rule broken again, a command
+// that failed in each) is one line naming all of them.
 func findings(reps []*report.Report) (ruleLines, loopLines, retryLines []string) {
+	var rules, loopsL, retries lines
 	for _, r := range reps {
-		// Never "#12": GitHub would link it to issue or PR 12.
-		ref := fmt.Sprintf("<sub>session %d</sub>", r.Session.ID)
+		id := r.Session.ID
 		for _, f := range r.Rules {
 			l := fmt.Sprintf("%s: %s: %s", code(f.Rule, false), codeList(f.Paths), text(f.Detail))
 			if f.Message != "" {
 				l += " — _" + text(strings.TrimSpace(f.Message)) + "_"
 			}
-			ruleLines = append(ruleLines, l+" "+ref)
+			rules.add(l, id)
 		}
 		if r.RulesErr != nil {
-			ruleLines = append(ruleLines, "rules not checked: "+text(r.RulesErr.Error())+" "+ref)
+			rules.add("rules not checked: "+text(r.RulesErr.Error()), id)
 		}
 		for _, g := range r.Loops.Groups() {
 			// The failing-command detector is covered by the retries lines.
@@ -186,7 +201,7 @@ func findings(reps []*report.Report) (ruleLines, loopLines, retryLines []string)
 			if g.Severity == loops.High {
 				mark = "**↻**"
 			}
-			loopLines = append(loopLines, fmt.Sprintf("%s %s: %s %s", mark, code(g.Subject, false), strings.Join(msgs, "; "), ref))
+			loopsL.add(fmt.Sprintf("%s %s: %s", mark, code(g.Subject, false), strings.Join(msgs, "; ")), id)
 		}
 		for _, c := range commandStats(r.Actions) {
 			if c.Failures == 0 {
@@ -205,10 +220,48 @@ func findings(reps []*report.Report) (ruleLines, loopLines, retryLines []string)
 			if !c.LastFailed {
 				mark = "✓"
 			}
-			retryLines = append(retryLines, fmt.Sprintf("%s %s %s %s", mark, code(format.Truncate(c.Text, 100), false), what, ref))
+			retries.add(fmt.Sprintf("%s %s %s", mark, code(format.Truncate(c.Text, 100), false), what), id)
 		}
 	}
-	return ruleLines, loopLines, retryLines
+	return rules.render(), loopsL.render(), retries.render()
+}
+
+// lines are finding lines in first-seen order, each with the sessions it
+// was found in.
+type lines struct {
+	order    []string
+	sessions map[string][]int64
+}
+
+func (l *lines) add(line string, session int64) {
+	if l.sessions == nil {
+		l.sessions = map[string][]int64{}
+	}
+	ids, seen := l.sessions[line]
+	if !seen {
+		l.order = append(l.order, line)
+	}
+	if !slices.Contains(ids, session) {
+		l.sessions[line] = append(ids, session)
+	}
+}
+
+func (l *lines) render() []string {
+	out := make([]string, len(l.order))
+	for i, line := range l.order {
+		out[i] = line + " " + sessionRef(l.sessions[line])
+	}
+	return out
+}
+
+// sessionRef is "<sub>session 3</sub>" or "<sub>sessions 3, 5</sub>".
+// Never "#3": GitHub would link it to issue or PR 3.
+func sessionRef(ids []int64) string {
+	strs := make([]string, len(ids))
+	for i, id := range ids {
+		strs[i] = strconv.FormatInt(id, 10)
+	}
+	return fmt.Sprintf("<sub>%s %s</sub>", format.Plural(len(ids), "session", "sessions"), strings.Join(strs, ", "))
 }
 
 func times(n int) string {
@@ -261,7 +314,7 @@ func sessionRow(r *report.Report, o Options) string {
 	if s.Label != "" && !o.HidePrompts {
 		task = s.Label
 	}
-	agent := strings.Join(agentNames(r), ", ")
+	agent := agentName(r)
 	if agent == "" {
 		agent = "—"
 	} else {
@@ -367,16 +420,21 @@ func rowCells(row report.Row, o Options) (what, note string) {
 	}
 }
 
-func agentNames(r *report.Report) []string {
+// agentName is the session's agent and models, "" if unknown.
+func agentName(r *report.Report) string {
 	sum := r.Summary()
 	if len(sum.Agents) == 0 {
-		return nil
+		return ""
 	}
-	name := strings.Join(sum.Agents, ", ")
-	if len(sum.Models) > 0 {
-		name += " (" + strings.Join(sum.Models, ", ") + ")"
+	return withModels(strings.Join(sum.Agents, ", "), sum.Models)
+}
+
+// withModels is "claude-code (model-x, model-y)".
+func withModels(agent string, models []string) string {
+	if len(models) == 0 {
+		return agent
 	}
-	return []string{name}
+	return agent + " (" + strings.Join(models, ", ") + ")"
 }
 
 func footer(b *strings.Builder, o Options) {

@@ -83,7 +83,7 @@ func TestPostSummaryCreatesThenUpdates(t *testing.T) {
 	gh = f.run
 	defer func() { gh = old }()
 
-	pr := currentPR(t.TempDir(), 0)
+	pr := currentPR(t.TempDir(), 0, "feature")
 	if pr == nil || pr.Number != 5 || pr.BaseRefName != "main" {
 		t.Fatalf("currentPR: %+v", pr)
 	}
@@ -105,7 +105,36 @@ func TestCurrentPRWithoutGh(t *testing.T) {
 	old := gh
 	gh = func(string, []byte, ...string) ([]byte, error) { return nil, fmt.Errorf("gh: not found") }
 	defer func() { gh = old }()
-	if pr := currentPR(t.TempDir(), 0); pr != nil {
+	if pr := currentPR(t.TempDir(), 0, "feature"); pr != nil {
 		t.Fatalf("got %+v", pr)
+	}
+}
+
+// Without GraphQL (gh pr view fails), the PR is found through REST.
+func TestCurrentPRFallsBackToREST(t *testing.T) {
+	var calls []string
+	old := gh
+	gh = func(_ string, _ []byte, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		switch {
+		case args[0] == "pr":
+			return nil, fmt.Errorf("gh pr: GraphQL is not available")
+		case args[1] == "repos/{owner}/{repo}/pulls?head={owner}%3Afix%2Fa%26b&state=open":
+			return []byte(`{"number":9,"baseRefName":"develop"}`), nil
+		case args[1] == "repos/{owner}/{repo}/pulls/12":
+			return []byte(`{"number":12,"baseRefName":"main"}`), nil
+		}
+		return []byte("null"), nil
+	}
+	defer func() { gh = old }()
+
+	if pr := currentPR(t.TempDir(), 0, "fix/a&b"); pr == nil || pr.Number != 9 || pr.BaseRefName != "develop" {
+		t.Fatalf("by branch: %+v (calls %q)", pr, calls)
+	}
+	if pr := currentPR(t.TempDir(), 12, "whatever"); pr == nil || pr.Number != 12 {
+		t.Fatalf("by number: %+v (calls %q)", pr, calls)
+	}
+	if pr := currentPR(t.TempDir(), 0, "no-pr"); pr != nil {
+		t.Fatalf("no PR: %+v", pr)
 	}
 }

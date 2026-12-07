@@ -92,6 +92,29 @@ func TestMarkdown(t *testing.T) {
 	}
 }
 
+// The same finding in two sessions is one line, and an agent is named once.
+func TestMergesAcrossSessions(t *testing.T) {
+	second := sample()
+	s := *second.Session
+	s.ID = 9
+	second.Session = &s
+	second.Transcripts = []store.Transcript{{Agent: "claude-code"}} // no model this time
+	md := Markdown([]*report.Report{sample(), second}, Options{})
+
+	for _, want := range []string{
+		"· claude-code (model-x) ·",
+		"> - `tests-are-the-spec`: `cart_test.go`: modified — _Fix the code, not the tests._ <sub>sessions 7, 9</sub>",
+		"- ✓ `go test ./...` failed 2 times before passing <sub>sessions 7, 9</sub>",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+	if n := strings.Count(md, "`tests-are-the-spec`"); n != 1 {
+		t.Errorf("rule listed %d times:\n%s", n, md)
+	}
+}
+
 func TestHidePrompts(t *testing.T) {
 	md := Markdown([]*report.Report{sample()}, Options{HidePrompts: true})
 	for _, leak := range []string{"rounding bug", "alice", "bob"} {

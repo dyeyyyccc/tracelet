@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -74,7 +75,7 @@ func runPr(stdout, stderr io.Writer, o prOptions, args []string) error {
 	branch := snapshot.Branch(repo)
 	var pr *ghPR
 	if o.post || o.base == "" {
-		pr = currentPR(repo, o.pr) // nil without gh or a PR; fine unless posting
+		pr = currentPR(repo, o.pr, branch) // nil without gh or a PR; fine unless posting
 	}
 
 	var sessions []*store.Session
@@ -134,8 +135,7 @@ func runPr(stdout, stderr io.Writer, o prOptions, args []string) error {
 	if !o.post {
 		fmt.Fprint(stdout, md)
 		if len(ids) > 0 {
-			fmt.Fprintf(stderr, "\ntracelet: summarized %s %s. Post it on the PR with: tracelet pr --post\n",
-				count(len(ids), "session", "sessions"), strings.Join(ids, ", "))
+			fmt.Fprintf(stderr, "\ntracelet: summarized %s. Post it on the PR with: tracelet pr --post\n", sessionList(ids))
 		}
 		return nil
 	}
@@ -156,13 +156,17 @@ func runPr(stdout, stderr io.Writer, o prOptions, args []string) error {
 	if updated {
 		verb = "Updated"
 	}
-	fmt.Fprintf(stdout, "%s the summary of %s %s on PR %d: %s\n", verb,
-		count(len(ids), "session", "sessions"), strings.Join(ids, ", "), pr.Number, url)
+	fmt.Fprintf(stdout, "%s the summary of %s on PR %d: %s\n", verb, sessionList(ids), pr.Number, url)
 	return nil
 }
 
-// count is "1 session", "3 sessions".
-func count(n int, one, many string) string { return fmt.Sprintf("%d %s", n, plural(n, one, many)) }
+// sessionList is "session 4", "sessions 4 and 7", "sessions 4, 7 and 9".
+func sessionList(ids []string) string {
+	if len(ids) == 1 {
+		return "session " + ids[0]
+	}
+	return "sessions " + strings.Join(ids[:len(ids)-1], ", ") + " and " + ids[len(ids)-1]
+}
 
 // defaultBranch is origin's default branch, else main or master.
 func defaultBranch(repo string) string {
@@ -217,12 +221,35 @@ type ghPR struct {
 
 // currentPR finds the pull request for the checked-out branch (or number,
 // if non-zero). nil if gh is missing, not logged in, or there is none.
-func currentPR(repo string, number int) *ghPR {
+//
+// `gh pr view` also finds PRs opened from forks, but it needs GitHub's
+// GraphQL API, which some tokens can't use; the REST lookup is the fallback.
+func currentPR(repo string, number int, branch string) *ghPR {
 	args := []string{"pr", "view", "--json", "number,baseRefName"}
 	if number > 0 {
 		args = []string{"pr", "view", strconv.Itoa(number), "--json", "number,baseRefName"}
 	}
-	out, err := gh(repo, nil, args...)
+	if out, err := gh(repo, nil, args...); err == nil {
+		var pr ghPR
+		if json.Unmarshal(out, &pr) == nil && pr.Number != 0 {
+			return &pr
+		}
+	}
+
+	const pick = `{number: .number, baseRefName: .base.ref}`
+	var out []byte
+	var err error
+	switch {
+	case number > 0:
+		out, err = gh(repo, nil, "api", fmt.Sprintf("repos/{owner}/{repo}/pulls/%d", number), "--jq", pick)
+	case branch != "":
+		q := url.Values{"head": {"{owner}:" + branch}, "state": {"open"}}
+		// gh fills in {owner}, so keep its braces out of the escaping.
+		query := strings.ReplaceAll(q.Encode(), "%7Bowner%7D", "{owner}")
+		out, err = gh(repo, nil, "api", "repos/{owner}/{repo}/pulls?"+query, "--jq", ".[0] | "+pick)
+	default:
+		return nil
+	}
 	if err != nil {
 		return nil
 	}
