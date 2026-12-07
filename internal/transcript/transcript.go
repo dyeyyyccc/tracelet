@@ -96,13 +96,16 @@ func (w Window) Contains(t time.Time) bool {
 	return !t.Before(w.Start.Add(-slack)) && !t.After(w.End.Add(slack))
 }
 
-// InRepo reports whether dir is the repo or inside it.
+// InRepo reports whether dir is the repo or inside it, resolving symlinks
+// when a direct comparison fails (e.g. /var vs /private/var on macOS).
 func (w Window) InRepo(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	rel, err := filepath.Rel(w.Repo, dir)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if withinDir(w.Repo, dir) {
+		return true
+	}
+	return withinDir(resolvePath(w.Repo), resolvePath(dir))
 }
 
 // RelPath makes an absolute path repo-relative (slash-separated). Paths
@@ -111,11 +114,54 @@ func (w Window) RelPath(p string) string {
 	if p == "" || !filepath.IsAbs(p) {
 		return filepath.ToSlash(p)
 	}
-	rel, err := filepath.Rel(w.Repo, p)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return p
+	if rel, ok := relWithin(w.Repo, p); ok {
+		return rel
 	}
-	return filepath.ToSlash(rel)
+	if rel, ok := relWithin(resolvePath(w.Repo), resolvePath(p)); ok {
+		return rel
+	}
+	return p
+}
+
+func withinDir(root, path string) bool {
+	_, ok := relWithin(root, path)
+	return ok
+}
+
+func relWithin(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// resolvePath resolves symlinks along p, falling back to resolving the
+// deepest existing ancestor when the leaf does not exist on disk.
+func resolvePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real
+		}
+	}
 }
 
 // Reader finds and parses one agent's transcripts.
