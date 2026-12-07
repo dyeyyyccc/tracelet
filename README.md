@@ -472,18 +472,22 @@ until they have native readers.
    git blob and diffed against its previous version for per-step `+/-` counts.
    Write bursts collapse into one step; `touch` and ephemeral temp files are
    dropped. `.git` and gitignored paths (such as `node_modules/`) are skipped.
+   Every 2 seconds the new blobs are pinned under
+   `refs/tracelet/<id>/timeline`, so a session that is killed keeps its
+   timeline, and `git gc` or `git prune` can't remove it while the agent works.
 3. With `tracelet run`, the agent stays attached to your terminal and receives
    `Ctrl+C` directly; tracelet stays alive to finish recording and exits with
    the wrapped command's exit code. With `tracelet watch`, `Ctrl+C` cleanly
    ends the watch session.
 4. **After** the session ends, tracelet takes a second snapshot, saves changed
-   files and timeline steps to SQLite, pins per-step blobs under
-   `refs/tracelet/<id>/timeline`, collects transcripts, and prints broken rules,
+   files and timeline steps to SQLite, pins the last per-step blobs, collects
+   transcripts, and prints broken rules,
    possible loops, and the summary.
 
 Your git index, branches, stash, and working tree are never modified. Snapshots
-are ordinary commits pinned under `refs/tracelet/<id>/{before,after}`, so
-`git gc` keeps them and `git push` ignores them.
+are ordinary commits pinned under `refs/tracelet/<id>/{before,after}` (and the
+timeline's contents under `refs/tracelet/<id>/timeline`), so `git gc` keeps
+them and `git push` ignores them.
 
 ### Limits of the timeline
 

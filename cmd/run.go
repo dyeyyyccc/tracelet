@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -43,6 +44,9 @@ func newRunCmd() *cobra.Command {
 	c.Flags().StringVar(&alerts, "alerts", "auto", alertsHelp)
 	return c
 }
+
+// pinStepsEvery is how often a running session pins its steps' contents.
+var pinStepsEvery = 2 * time.Second
 
 type sessionConfig struct {
 	label      string
@@ -110,6 +114,14 @@ func recordSession(cfg sessionConfig) error {
 	}
 	liveSteps := make(chan liveStep, 4096)
 	var nSteps int
+	// Each step's content is a git object that nothing refers to, so git
+	// may prune it. They are pinned as the session goes, not only when it
+	// ends, so a session that is killed keeps its timeline and a `git
+	// prune` while the agent works can't remove it.
+	var stepBlobs struct {
+		sync.Mutex
+		list []string
+	}
 	var rec *watch.Recorder
 	if cfg.watchFiles {
 		opts := watch.Options{OnEvent: func(e watch.Event) {
@@ -117,6 +129,11 @@ func recordSession(cfg sessionConfig) error {
 				m.AddStep(e)
 			}
 			nSteps++ // only the recorder's goroutine calls OnEvent
+			if e.Blob != "" {
+				stepBlobs.Lock()
+				stepBlobs.list = append(stepBlobs.list, e.Blob)
+				stepBlobs.Unlock()
+			}
 			select {
 			case liveSteps <- liveStep{nSteps, e}:
 			default: // the viewer falls behind; Finish saves every step anyway
@@ -162,19 +179,39 @@ func recordSession(cfg sessionConfig) error {
 	}
 
 	// Keep viewers up to date: a heartbeat, and each step as it lands.
+	// Steps' contents are pinned on a timer too (see stepBlobs).
+	timelineRef := fmt.Sprintf("refs/tracelet/%d/timeline", sess.ID)
+	pinned := 0
+	pinSteps := func() {
+		stepBlobs.Lock()
+		blobs := slices.Clone(stepBlobs.list)
+		stepBlobs.Unlock()
+		if len(blobs) == pinned {
+			return
+		}
+		// A failure here is retried on the next tick; the pin when the
+		// session ends reports errors.
+		if snapshot.PinBlobs(repo, timelineRef, blobs, fmt.Sprintf("tracelet: timeline of session %d (so far)", sess.ID)) == nil {
+			pinned = len(blobs)
+		}
+	}
 	_ = st.Heartbeat(sess.ID)
 	stopBeat := make(chan struct{})
 	beatDone := make(chan struct{})
 	go func() {
 		defer close(beatDone)
-		t := time.NewTicker(store.HeartbeatEvery)
-		defer t.Stop()
+		beat := time.NewTicker(store.HeartbeatEvery)
+		defer beat.Stop()
+		pin := time.NewTicker(pinStepsEvery)
+		defer pin.Stop()
 		for {
 			select {
 			case <-stopBeat:
 				return
-			case <-t.C:
+			case <-beat.C:
 				_ = st.Heartbeat(sess.ID)
+			case <-pin.C:
+				pinSteps()
 			}
 		}
 	}()
@@ -283,7 +320,7 @@ func recordSession(cfg sessionConfig) error {
 	for i, e := range events {
 		blobs[i] = e.Blob
 	}
-	if err := snapshot.PinBlobs(repo, fmt.Sprintf("refs/tracelet/%d/timeline", sess.ID), blobs,
+	if err := snapshot.PinBlobs(repo, timelineRef, blobs,
 		fmt.Sprintf("tracelet: timeline of session %d", sess.ID)); err != nil {
 		fmt.Fprintf(os.Stderr, "tracelet: warning: could not pin timeline contents: %v\n", err)
 	}
