@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyeyyyccc/tracelet/internal/otlp"
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/watch"
@@ -49,7 +50,7 @@ func TestWatchSessionRecordsChangesAndClaudeTranscript(t *testing.T) {
 	seenEvents := make(chan watch.Event, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- watchSession(ctx, "claude desktop", "off",
+		done <- watchSession(ctx, "claude desktop", "off", otlp.Settings{},
 			func(s *store.Session) { started <- s },
 			func(_ *store.Session, e watch.Event) { seenEvents <- e },
 		)
@@ -90,7 +91,7 @@ func TestWatchSessionRecordsChangesAndClaudeTranscript(t *testing.T) {
 		{
 			"type": "user", "timestamp": ts2, "cwd": repo, "isSidechain": true, "agentId": "sub-1",
 			"message": map[string]any{
-				"role": "user",
+				"role":    "user",
 				"content": []map[string]any{{"type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "Exit code 1\nFAIL TestF"}},
 			},
 		},
@@ -180,7 +181,7 @@ func TestWatchRejectsUnknownAlerts(t *testing.T) {
 	}
 	t.Chdir(repo)
 
-	err := watchSession(context.Background(), "", "bogus", nil, nil)
+	err := watchSession(context.Background(), "", "bogus", otlp.Settings{}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "unknown value") {
 		t.Fatalf("expected --alerts validation error, got %v", err)
 	}

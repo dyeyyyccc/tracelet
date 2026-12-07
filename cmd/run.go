@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dyeyyyccc/tracelet/internal/live"
+	"github.com/dyeyyyccc/tracelet/internal/otlp"
 	"github.com/dyeyyyccc/tracelet/internal/report"
 	"github.com/dyeyyyccc/tracelet/internal/snapshot"
 	"github.com/dyeyyyccc/tracelet/internal/store"
@@ -26,14 +27,20 @@ func newRunCmd() *cobra.Command {
 	var label string
 	var noWatch bool
 	var alerts string
+	otlpFlags := &otlpFlagSet{}
 	c := &cobra.Command{
 		Use:   "run [flags] -- <command> [args...]",
 		Short: "Run a command (usually a coding agent) and record what it changed",
 		Example: `  tracelet run -- claude
-  tracelet run -l "fix login bug" -- aider --yes`,
+  tracelet run -l "fix login bug" -- aider --yes
+  tracelet run --otlp -- claude`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSession(label, !noWatch, alerts, args)
+			settings, err := otlpSettings(cmd, otlpFlags, false)
+			if err != nil {
+				return err
+			}
+			return runSession(label, !noWatch, alerts, args, settings)
 		},
 	}
 	// Everything after the first positional argument belongs to the wrapped
@@ -42,6 +49,7 @@ func newRunCmd() *cobra.Command {
 	c.Flags().StringVarP(&label, "label", "l", "", "short description of the task")
 	c.Flags().BoolVar(&noWatch, "no-watch", false, "don't record a file-change timeline (only the before/after diff)")
 	c.Flags().StringVar(&alerts, "alerts", "auto", alertsHelp)
+	otlpFlags.add(c, false)
 	return c
 }
 
@@ -58,14 +66,16 @@ type sessionConfig struct {
 	// wait blocks until the session should finish and returns its exit code.
 	// env holds TRACELET_EVENTS, TRACELET_SESSION, and optionally TRACELET_INBOX.
 	wait func(env []string) int
+	otlp otlp.Settings
 }
 
-func runSession(label string, watchFiles bool, alerts string, argv []string) error {
+func runSession(label string, watchFiles bool, alerts string, argv []string, export otlp.Settings) error {
 	return recordSession(sessionConfig{
 		label:      label,
 		watchFiles: watchFiles,
 		alerts:     alerts,
 		command:    argv,
+		otlp:       export,
 		onStart: func(sess *store.Session) {
 			fmt.Fprintf(os.Stderr, "tracelet: recording session #%d\n", sess.ID)
 		},
@@ -377,6 +387,13 @@ func recordSession(cfg sessionConfig) error {
 	}
 	fmt.Fprintf(os.Stderr, "tracelet: session #%d · %s · %s%s · exit %d   (tracelet show %d)\n",
 		sess.ID, formatDuration(sess.Duration()), changeSummary(sess), extra, code, sess.ID)
+	if cfg.otlp.Enabled {
+		// Export is best-effort: the session is already saved, and the
+		// wrapped command's exit code still has to come through.
+		if err := exportSession(st, sess.ID, cfg.otlp); err != nil {
+			fmt.Fprintf(os.Stderr, "tracelet: %v\n", err)
+		}
+	}
 	if code != 0 {
 		return &ExitError{Code: code}
 	}

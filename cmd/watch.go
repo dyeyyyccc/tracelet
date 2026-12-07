@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dyeyyyccc/tracelet/internal/format"
+	"github.com/dyeyyyccc/tracelet/internal/otlp"
 	"github.com/dyeyyyccc/tracelet/internal/store"
 	"github.com/dyeyyyccc/tracelet/internal/watch"
 )
@@ -19,6 +20,7 @@ import (
 func newWatchCmd() *cobra.Command {
 	var label string
 	var alerts string
+	otlpFlags := &otlpFlagSet{}
 	c := &cobra.Command{
 		Use:   "watch [flags]",
 		Short: "Watch this repo and record changes until Ctrl+C (for GUI/IDE agents)",
@@ -29,18 +31,24 @@ func newWatchCmd() *cobra.Command {
 			"Ctrl+C (or send SIGTERM) to finish the session and print its summary.",
 		Example: `  tracelet watch
   tracelet watch -l "claude desktop refactor"
-  tracelet watch --alerts stderr`,
+  tracelet watch --alerts stderr
+  tracelet watch --otlp`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return watchSession(cmd.Context(), label, alerts, nil, nil)
+			settings, err := otlpSettings(cmd, otlpFlags, false)
+			if err != nil {
+				return err
+			}
+			return watchSession(cmd.Context(), label, alerts, settings, nil, nil)
 		},
 	}
 	c.Flags().StringVarP(&label, "label", "l", "", "short description of the task")
 	c.Flags().StringVar(&alerts, "alerts", "auto", alertsHelp)
+	otlpFlags.add(c, false)
 	return c
 }
 
-func watchSession(ctx context.Context, label, alerts string,
+func watchSession(ctx context.Context, label, alerts string, export otlp.Settings,
 	onStart func(*store.Session), onEvent func(*store.Session, watch.Event)) error {
 
 	if ctx == nil {
@@ -53,6 +61,7 @@ func watchSession(ctx context.Context, label, alerts string,
 		label:      label,
 		watchFiles: true,
 		alerts:     alerts,
+		otlp:       export,
 		command:    []string{"watch"},
 		onStart: func(sess *store.Session) {
 			fmt.Fprintf(os.Stderr, "tracelet: watching session #%d (%s) — press Ctrl+C to finish\n",

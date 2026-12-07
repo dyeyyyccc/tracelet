@@ -9,7 +9,8 @@ file change, reads transcripts for prompts, assistant reasoning, commands,
 error outputs, subagents, tokens and per-turn cost, flags loops and broken
 repo rules live, and snapshots your repo before and after.
 
-Single Go binary. No account, server or cloud. Requires `git`.
+Single Go binary. No account, server or cloud: a session stays on your machine
+unless you export it. Requires `git`.
 
 **Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/ · **For LLMs:** https://dyeyyyccc.github.io/tracelet/llms.txt
 
@@ -19,6 +20,7 @@ tracelet watch -l "claude desktop refactor"  # watch a GUI/IDE agent until Ctrl+
 tracelet ls                                  # list sessions in this repo
 tracelet show                                # turns, files, loops + timeline of latest session
 tracelet show -v                             # ... including reasoning, reads, searches, tools
+tracelet export --otlp                       # send a session to Maple or any OTLP backend
 tracelet diff 3 -- internal/auth             # full diff of session 3, filtered by path
 tracelet diff 3 --step 2                     # just what step 2 of session 3 changed
 tracelet tui                                 # interactive TUI with split-pane live preview
@@ -513,6 +515,111 @@ To remove all snapshot refs from a repo:
 git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --stdin
 ```
 
+## Send sessions to Maple
+
+Export is off unless you ask for it. tracelet never opens a network
+connection on its own. A session stays in the local database until you send
+it, and you can point that export at any OTLP backend.
+[Maple](https://github.com/MapleTechLabs/maple) is the one the spans are
+shaped for.
+
+### Local Maple
+
+```bash
+brew install Makisuo/tap/maple
+maple start
+```
+
+`maple start` listens for OTLP/HTTP on port 4318 and opens a dashboard.
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+tracelet export --otlp          # latest session in this repo
+tracelet export --otlp 3        # session 3
+```
+
+The Go SDK's default endpoint is HTTPS, so the `http://` URL matters for a
+local Maple. `--otlp-endpoint` sets it for one command:
+
+```bash
+tracelet export --otlp --otlp-endpoint http://localhost:4318
+```
+
+To send a session as it finishes, pass `--otlp` to `run` or `watch`:
+
+```bash
+tracelet run --otlp -- claude
+tracelet watch --otlp
+```
+
+Or turn it on until you turn it off. In
+`~/.config/tracelet/config.yml` (`$XDG_CONFIG_HOME/tracelet/config.yml`, or
+the file named by `TRACELET_CONFIG`):
+
+```yaml
+export:
+  otlp: true
+  # optional; OTEL_EXPORTER_OTLP_* environment variables win
+  endpoint: http://localhost:4318
+  protocol: http/protobuf   # http/protobuf, http/json, or grpc
+  service_name: tracelet
+```
+
+`TRACELET_OTLP=1` does the same for one shell. `TRACELET_OTLP=0` or
+`--otlp=false` turns it off for that command even when the file enables it.
+
+### maple.dev
+
+Create an ingest key, then:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://ingest.maple.dev
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <key>"
+tracelet export --otlp
+```
+
+### What is sent
+
+One trace per session:
+
+- The **session** is the root span (`invoke_agent`), with the repo, branch,
+  label, agent, model, exit code, files changed, insertions, deletions,
+  tokens and cost.
+- Each **turn** is a child span (`chat`) with that turn's prompt and reply
+  (both truncated), tokens and cost.
+- **Commands, tool calls, subagent runs and file edits** are child spans
+  with their real start and end. A failed command is a span error and
+  carries its exit code and a truncated output snippet. A file edit carries
+  the path and the `+`/`-` counts.
+- **Possible loops** and **broken repo rules** are span events on the
+  session and on the steps they involve. The same findings are logs, so
+  Maple can alert on them. Metrics cover token usage, how long the session
+  ran, cost and command failures.
+
+File contents and diffs are not included. Prompts, command lines and outputs
+are truncated. `gen_ai.usage.input_tokens` follows the OpenTelemetry
+convention and includes cached tokens; `tracelet.tokens.input` is the
+uncached input `tracelet show` prints.
+
+| Variable | Meaning |
+|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where to send. Local Maple is `http://localhost:4318`. Hosted Maple is `https://ingest.maple.dev`. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Extra headers, such as `Authorization=Bearer <key>`. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` (the default), `http/json`, or `grpc`. |
+| `OTEL_SERVICE_NAME` | Resource `service.name`. Defaults to `tracelet`. |
+| `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes. |
+
+`--otlp-endpoint` and `--otlp-protocol` override the endpoint and protocol
+for one command. A flag wins over the environment, and the environment wins
+over the config file. Put keys in the environment rather than the file.
+`http/json` encodes traces as JSON; metrics and logs stay protobuf, which is
+all the Go SDK's metrics and logs exporters speak.
+
+If the collector is down the export fails after a short timeout.
+`tracelet export` exits with an error. `tracelet run` and `tracelet watch`
+still finish the session and keep the agent's exit code; they print the
+export error and leave the recording in the local database.
+
 ## Roadmap
 
 - [x] `run` / `ls` / `show` / `diff` with before/after git snapshots
@@ -528,6 +635,7 @@ git for-each-ref --format='delete %(refname)' refs/tracelet | git update-ref --s
 - [x] `tracelet view`: local web UI in TypeScript
 - [x] Releases via GoReleaser and Homebrew
 - [x] `tracelet pr`: summarize a branch's agent sessions on its pull request
+- [x] Opt-in OTLP export (`tracelet export --otlp`, and `--otlp` on `run` / `watch`) for Maple and any OTLP backend
 - [ ] Expanded silent-failure detectors (bad tool calls, lost context, stall spirals)
 - [ ] Native transcript readers for Codex CLI and Aider, plus local OTLP receiver
 
@@ -585,7 +693,7 @@ git push origin v0.2.0
 
 ```
 main.go                     entry point, exit-code passthrough
-cmd/                        cobra commands (run, watch, ls, show, diff, pr, rescan, rules, hook, tui, view)
+cmd/                        cobra commands (run, watch, ls, show, export, diff, pr, rescan, rules, hook, tui, view)
 internal/snapshot/          git snapshots via a temporary index
 internal/watch/             file-change timeline (fsnotify + git blobs)
 internal/loops/             loop detection over the timeline and commands
@@ -599,6 +707,7 @@ internal/tui/               interactive browser (Bubble Tea) with split-pane liv
 internal/web/               `view`'s HTTP server and JSON API; embeds dist/
 web/                        the web UI (TypeScript, built into internal/web/dist)
 site/                       the landing page & docs (Next.js), published to GitHub Pages
+internal/otlp/              opt-in OpenTelemetry export of a session
 internal/format/            text formatting shared by the CLI and TUI
 internal/gitx/              shared helper for running git
 ```
