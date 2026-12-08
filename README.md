@@ -2,16 +2,15 @@
 
 **See what your coding agent actually did to your codebase.**
 
-`tracelet` records coding agent sessions—whether you wrap a CLI agent with
-`tracelet run -- <agent>` or watch a GUI/IDE agent (Claude Desktop, Cursor,
-Windsurf) with `tracelet watch`. It captures a step-by-step timeline of every
-file change, reads transcripts for prompts, assistant reasoning, commands,
-error outputs, subagents, tokens and per-turn cost, flags loops and broken
-repo rules live, and snapshots your repo before and after.
+tracelet records what a coding agent does in your repo: every prompt, file change and command, in order. It is for developers who let Claude Code, Cursor, or another agent edit their code and want to review the work afterward.
 
-Single Go binary. No account, server or cloud. Requires `git`.
+It flags loops and broken repo rules while the agent works. It snapshots your repo before and after. It is one Go binary. It needs no account, server, or cloud. It requires `git`.
+
+![The tracelet web UI: a session timeline with the diff of one step beside it and a loop warning above](docs/images/view-diff.png)
 
 **Website:** https://dyeyyyccc.github.io/tracelet/ · **Docs:** https://dyeyyyccc.github.io/tracelet/docs/ · **For LLMs:** https://dyeyyyccc.github.io/tracelet/llms.txt
+
+**Install:** `brew install --cask dyeyyyccc/tap/tracelet` or `go install github.com/dyeyyyccc/tracelet@latest`. See [Install](#install) for other options.
 
 ```bash
 tracelet run -l "fix login bug" -- claude    # wrap a CLI agent session
@@ -96,6 +95,12 @@ Inside any git repository, wrap a CLI agent with `tracelet run`:
 
 ```bash
 tracelet run -l "fix login bug" -- claude
+```
+
+No agent at hand? Wrap any command. `tracelet run` records the file changes of whatever you run:
+
+```bash
+tracelet run -l "demo" -- bash ./my-script.sh
 ```
 
 Using **Claude Desktop**, **Cursor**, or another GUI/IDE agent instead? Run
@@ -320,6 +325,8 @@ the file and lists what it checks.
 
 ## Interactive TUI
 
+![Browsing a session in the tracelet TUI: the session list, the timeline, a step diff, then the Files, Rules, Loops and Turns tabs](docs/images/tui-demo.gif)
+
 `tracelet tui` opens a full-screen browser over the same data. On wide
 terminals (`>= 120` columns, or toggled manually with `p` down to 80 columns),
 it opens a **split-pane live preview** so moving `j`/`k` immediately shows each
@@ -359,6 +366,8 @@ step's diff, command error output, or turn summary beside the list:
 ## Web UI
 
 `tracelet view` serves the same browser at `http://127.0.0.1:4317`:
+
+![The tracelet web UI session list, with a "2 loops" flag on a session](docs/images/view-sessions.png)
 
 - **Sessions:** every session in the repo with its possible loops and broken
   rules, newest first, plus the last 7 days' runs, lines changed, and spend.
