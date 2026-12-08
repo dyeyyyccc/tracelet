@@ -13,6 +13,31 @@
     ]
   },
   {
+    "path": "tracelet export",
+    "usage": "tracelet export [session-id] [flags]",
+    "short": "Export a recorded session as OpenTelemetry (OTLP)",
+    "long": "Sends one recorded session to an OTLP collector as traces, metrics and logs.\nNothing is sent until you run this command, pass --otlp to run or watch, set\nTRACELET_OTLP=1, or set export.otlp in the config file.\n\nThe endpoint, headers and protocol come from the standard OTEL_EXPORTER_OTLP_*\nenvironment variables. OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES are copied\nonto the resource. http/protobuf is the default, which is what `maple start`\nspeaks on http://localhost:4318.",
+    "example": "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 tracelet export --otlp\ntracelet export --otlp 3\ntracelet export --otlp --otlp-endpoint https://ingest.maple.dev",
+    "flags": [
+      {
+        "name": "otlp",
+        "type": "bool",
+        "default": "true",
+        "usage": "send the session as OpenTelemetry (OTLP)"
+      },
+      {
+        "name": "otlp-endpoint",
+        "type": "string",
+        "usage": "OTLP endpoint (overrides OTEL_EXPORTER_OTLP_ENDPOINT)"
+      },
+      {
+        "name": "otlp-protocol",
+        "type": "string",
+        "usage": "OTLP protocol: http/protobuf, http/json, or grpc (overrides OTEL_EXPORTER_OTLP_PROTOCOL)"
+      }
+    ]
+  },
+  {
     "path": "tracelet hook",
     "usage": "tracelet hook",
     "short": "Claude Code hook: tell the agent about loops and broken rules",
@@ -127,7 +152,7 @@
     "path": "tracelet run",
     "usage": "tracelet run [flags] -- \u003ccommand\u003e [args...]",
     "short": "Run a command (usually a coding agent) and record what it changed",
-    "example": "tracelet run -- claude\ntracelet run -l \"fix login bug\" -- aider --yes",
+    "example": "tracelet run -- claude\ntracelet run -l \"fix login bug\" -- aider --yes\ntracelet run --otlp -- claude",
     "flags": [
       {
         "name": "alerts",
@@ -145,6 +170,21 @@
         "name": "no-watch",
         "type": "bool",
         "usage": "don't record a file-change timeline (only the before/after diff)"
+      },
+      {
+        "name": "otlp",
+        "type": "bool",
+        "usage": "export this session as OpenTelemetry (OTLP) when it ends (also TRACELET_OTLP=1, or export.otlp in the config file)"
+      },
+      {
+        "name": "otlp-endpoint",
+        "type": "string",
+        "usage": "OTLP endpoint (overrides OTEL_EXPORTER_OTLP_ENDPOINT)"
+      },
+      {
+        "name": "otlp-protocol",
+        "type": "string",
+        "usage": "OTLP protocol: http/protobuf, http/json, or grpc (overrides OTEL_EXPORTER_OTLP_PROTOCOL)"
       }
     ]
   },
@@ -211,7 +251,7 @@
     "usage": "tracelet watch [flags]",
     "short": "Watch this repo and record changes until Ctrl+C (for GUI/IDE agents)",
     "long": "Records a session in this repository without wrapping a command — useful for\nClaude Desktop, Cursor, Windsurf, or any agent you don't start from the CLI.\n\nTakes a before snapshot, watches file changes live, reads matching Claude Code\ntranscripts, and reports broken rules and possible loops while running. Press\nCtrl+C (or send SIGTERM) to finish the session and print its summary.",
-    "example": "tracelet watch\ntracelet watch -l \"claude desktop refactor\"\ntracelet watch --alerts stderr",
+    "example": "tracelet watch\ntracelet watch -l \"claude desktop refactor\"\ntracelet watch --alerts stderr\ntracelet watch --otlp",
     "flags": [
       {
         "name": "alerts",
@@ -224,6 +264,21 @@
         "shorthand": "l",
         "type": "string",
         "usage": "short description of the task"
+      },
+      {
+        "name": "otlp",
+        "type": "bool",
+        "usage": "export this session as OpenTelemetry (OTLP) when it ends (also TRACELET_OTLP=1, or export.otlp in the config file)"
+      },
+      {
+        "name": "otlp-endpoint",
+        "type": "string",
+        "usage": "OTLP endpoint (overrides OTEL_EXPORTER_OTLP_ENDPOINT)"
+      },
+      {
+        "name": "otlp-protocol",
+        "type": "string",
+        "usage": "OTLP protocol: http/protobuf, http/json, or grpc (overrides OTEL_EXPORTER_OTLP_PROTOCOL)"
       }
     ]
   }
