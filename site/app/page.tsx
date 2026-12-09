@@ -99,7 +99,7 @@ function Loops() {
           </div>
           <h2 className="h2">Agents get stuck. tracelet notices.</h2>
           <p className="lead sm">
-            Edit, run the tests, same failure, edit again. tracelet looks for five patterns in the timeline and marks the steps involved.
+            Edit, run the tests, same failure, edit again. tracelet looks for six patterns in the timeline and marks the steps involved.
             They’re hints, not verdicts: iterating is normal.
           </p>
           {/* Severities follow internal/loops. */}
@@ -117,7 +117,10 @@ function Loops() {
               Many edits that add up to far more than the file’s net change.
             </PatternRow>
             <PatternRow name="failing" severity="medium–high">
-              The same command failed three or more times.
+              The same command, search or tool failed three or more times.
+            </PatternRow>
+            <PatternRow name="refetch" severity="medium–high">
+              The same URL or query was fetched three or more times.
             </PatternRow>
           </div>
         </div>

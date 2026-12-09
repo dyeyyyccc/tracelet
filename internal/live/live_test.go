@@ -75,6 +75,15 @@ func (h *harness) command(text string, exit int) {
 	f.Close()
 }
 
+// tool appends a search or other tool call to the events file.
+func (h *harness) tool(kind, tool, summary string, failed bool) {
+	h.at = h.at.Add(time.Second)
+	f, _ := os.OpenFile(h.events, os.O_APPEND|os.O_WRONLY, 0o644)
+	fmt.Fprintf(f, `{"at":%q,"kind":%q,"tool":%q,"summary":%q,"failed":%t}`+"\n",
+		h.at.Format(time.RFC3339Nano), kind, tool, summary, failed)
+	f.Close()
+}
+
 // check runs a check and returns the alerts it raised.
 func (h *harness) check() []Alert {
 	n := len(h.alerts)
@@ -126,6 +135,34 @@ func TestFailingCommandFromTranscript(t *testing.T) {
 	h.command("go test ./...", 1)
 	got := h.check()
 	if len(got) != 1 || got[0].Text != "`go test ./...`: failed 3 times (exit 1) and never passed" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestFailingWebFetchFromTranscript(t *testing.T) {
+	h := newHarness(t, map[string]string{"a.go": "a\n"})
+	h.tool("search", "WebFetch", "WebFetch https://example.com", true)
+	h.tool("search", "WebFetch", "WebFetch https://example.com", true)
+	if got := h.check(); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+	h.tool("search", "WebFetch", "WebFetch https://example.com", true)
+	got := h.check()
+	if len(got) != 1 || !strings.Contains(got[0].Text, "WebFetch https://example.com") || !strings.Contains(got[0].Text, "failed 3 times") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestRefetchLive(t *testing.T) {
+	h := newHarness(t, map[string]string{"a.go": "a\n"})
+	h.tool("search", "WebSearch", "WebSearch rust async", false)
+	h.tool("search", "WebSearch", "WebSearch rust async", false)
+	if got := h.check(); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+	h.tool("search", "WebSearch", "WebSearch rust async", false)
+	got := h.check()
+	if len(got) != 1 || got[0].Text != "`rust async`: fetched 3 times" {
 		t.Fatalf("got %+v", got)
 	}
 }

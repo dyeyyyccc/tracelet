@@ -345,6 +345,47 @@ func TestClaudeCodeStreamingUsageTakesMax(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeMCPToolSummaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeJSONL(t, path, []map[string]any{
+		userPrompt(1, "look up the docs"),
+		assistant(2, "m1", 10,
+			toolUse("t1", "mcp__context__web-scrape", map[string]any{"url": "https://example.com/docs"}),
+			toolUse("t2", "mcp__context__web-search", map[string]any{"query": "golang http client"}),
+			toolUse("t3", "mcp__other__read_file", map[string]any{"path": repo + "/internal/auth/login.go"}),
+			toolUse("t4", "mcp__other__ping", map[string]any{"timeout": 5})),
+		toolResult(3, "t1", true, "timeout"),
+		toolResult(3, "t2", false, "ok"),
+		toolResult(3, "t3", false, "ok"),
+		toolResult(3, "t4", false, "ok"),
+	}, "")
+	tr, err := ClaudeCode{}.Parse(path, win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range tr.Actions {
+		s := a.Kind + " " + a.Summary
+		if a.Path != "" {
+			s += " path=" + a.Path
+		}
+		if a.Failed {
+			s += " FAILED"
+		}
+		got = append(got, s)
+	}
+	want := []string{
+		"prompt look up the docs",
+		"tool mcp__context__web-scrape https://example.com/docs FAILED",
+		"tool mcp__context__web-search golang http client",
+		"tool mcp__other__read_file internal/auth/login.go path=internal/auth/login.go",
+		"tool mcp__other__ping",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("actions:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestTruncateOutput(t *testing.T) {
 	short := "  one line  \n"
 	if got := truncateOutput(short); got != "one line" {

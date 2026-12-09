@@ -472,6 +472,14 @@ func toolAction(b ccBlock, ts time.Time, w Window) Action {
 		}
 	default:
 		a.Kind = Tool
+		// MCP and other tools: keep the first identifying argument so
+		// "mcp__context__web-scrape" becomes "mcp__context__web-scrape https://…".
+		if q := str("url", "query", "domain", "task"); q != "" {
+			a.Summary = b.Name + " " + firstLine(q, 200)
+		} else if q := str("path", "file_path"); q != "" {
+			a.Path = w.RelPath(q)
+			a.Summary = b.Name + " " + firstLine(a.Path, 200)
+		}
 	}
 	return a
 }

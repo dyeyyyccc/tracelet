@@ -1,13 +1,14 @@
-// Package loops looks for signs that an agent got stuck, using only a
-// session's file-change timeline.
+// Package loops looks for signs that an agent got stuck, using a session's
+// file-change timeline and (when present) its transcript.
 //
-// Five patterns are detected:
+// Six patterns are detected:
 //
 //   - revert:    a file returns to content it had earlier (the agent undid itself)
 //   - rewrite:   several edits in a row change the same lines of a file
 //   - ping-pong: the agent keeps alternating between the same two files
 //   - churn:     many lines change across edits but the file barely moves
-//   - failing:   the same command fails again and again (needs a transcript)
+//   - failing:   the same command, search or tool fails again and again
+//   - refetch:   the same URL or query is fetched again and again
 //
 // None of these prove the agent was stuck. Iterating on a file is normal;
 // the thresholds aim to flag only patterns worth a second look.
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dyeyyyccc/tracelet/internal/gitx"
+	"github.com/dyeyyyccc/tracelet/internal/transcript"
 )
 
 // Step is one timeline event, as recorded by the watcher.
@@ -35,11 +37,12 @@ type Step struct {
 	Deletions  int
 }
 
-// Command is a shell command the agent ran, from its transcript.
+// Command is a shell command, search or other tool call from a transcript.
 type Command struct {
 	Seq      int // action sequence number
 	At       time.Time
-	Text     string
+	Text     string // command line, or "ToolName argument"
+	Tool     string // tool name as the agent calls it, e.g. "WebFetch"
 	Failed   bool
 	ExitCode *int
 	Output   string
@@ -55,7 +58,7 @@ const (
 
 // Finding is one suspected loop.
 type Finding struct {
-	Kind     string // revert, rewrite, ping-pong, churn
+	Kind     string // revert, rewrite, ping-pong, churn, failing, refetch
 	Severity Severity
 	Paths    []string  // files, or the command for "failing"
 	Steps    []int     // Seq of the file-change steps involved
@@ -113,6 +116,7 @@ type Source interface {
 type Config struct {
 	MinRewrites   int // edits in a row on overlapping lines (default 3)
 	MinFailures   int // failures of the same command (default 3)
+	MinFetches    int // lookups of the same URL or query (default 3)
 	MinPingPong   int // round trips between two files (default 3)
 	MinChurnEdits int // edits to a file before churn is considered (default 4)
 	ChurnRatio    int // total lines changed ÷ net lines changed (default 4)
@@ -127,6 +131,7 @@ func (c Config) withDefaults() Config {
 	}
 	def(&c.MinRewrites, 3)
 	def(&c.MinFailures, 3)
+	def(&c.MinFetches, 3)
 	def(&c.MinPingPong, 3)
 	def(&c.MinChurnEdits, 4)
 	def(&c.ChurnRatio, 4)
@@ -178,6 +183,7 @@ func Detect(steps []Step, cmds []Command, src Source, cfg Config) Result {
 	}
 	res.Findings = append(res.Findings, d.pingPong(steps)...)
 	res.Findings = append(res.Findings, d.failing(cmds, steps)...)
+	res.Findings = append(res.Findings, d.refetch(cmds)...)
 	res.Incomplete = d.incomplete
 
 	at := map[int]time.Time{}
@@ -199,8 +205,9 @@ func Detect(steps []Step, cmds []Command, src Source, cfg Config) Result {
 	return res
 }
 
-// failing finds commands that failed MinFailures times or more. It is high
-// severity when the command never passed afterwards: the session ended stuck.
+// failing finds commands, searches and tool calls that failed MinFailures
+// times or more. It is high severity when the call never passed afterwards:
+// the session ended stuck.
 func (d *detector) failing(cmds []Command, steps []Step) []Finding {
 	type group struct {
 		text  string
@@ -280,6 +287,86 @@ func (d *detector) failing(cmds []Command, steps []Step) []Finding {
 		})
 	}
 	return out
+}
+
+// refetch finds web lookups of the same URL or query MinFetches times or
+// more. Failures of the same tool line are already a "failing" finding, so
+// those are skipped; this catches repeated successful fetches and the same
+// page hit via different tools (WebFetch vs an MCP scrape).
+func (d *detector) refetch(cmds []Command) []Finding {
+	type group struct {
+		target string
+		runs   []Command
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, c := range cmds {
+		if !transcript.IsWebTool(c.Tool) {
+			continue
+		}
+		target := transcript.WebTarget(c.Tool, c.Text)
+		if target == "" {
+			continue
+		}
+		g, ok := groups[target]
+		if !ok {
+			g = &group{target: target}
+			groups[target] = g
+			order = append(order, target)
+		}
+		g.runs = append(g.runs, c)
+	}
+
+	var out []Finding
+	for _, key := range order {
+		g := groups[key]
+		if len(g.runs) < d.cfg.MinFetches {
+			continue
+		}
+		if failingCovers(g.runs, d.cfg.MinFailures) {
+			continue
+		}
+		var seqs []int
+		var failed int
+		for _, r := range g.runs {
+			seqs = append(seqs, r.Seq)
+			if r.Failed {
+				failed++
+			}
+		}
+		msg := fmt.Sprintf("fetched %d times", len(g.runs))
+		sev := Medium
+		if failed == len(g.runs) {
+			msg += " and never succeeded"
+			sev = High
+		} else if failed > 0 {
+			msg += fmt.Sprintf(", %d failed", failed)
+		}
+		out = append(out, Finding{
+			Kind: "refetch", Severity: sev, Paths: []string{"`" + shorten(g.target, 60) + "`"},
+			Actions: seqs, At: g.runs[0].At, Message: msg,
+		})
+	}
+	return out
+}
+
+// failingCovers reports whether these lookups are already a failing-command
+// finding: they all share one command line and failed often enough.
+func failingCovers(runs []Command, minFail int) bool {
+	if len(runs) == 0 {
+		return false
+	}
+	key := strings.Join(strings.Fields(runs[0].Text), " ")
+	fails := 0
+	for _, r := range runs {
+		if strings.Join(strings.Fields(r.Text), " ") != key {
+			return false
+		}
+		if r.Failed {
+			fails++
+		}
+	}
+	return fails >= minFail
 }
 
 func exitCodes(fails []Command) string {

@@ -342,6 +342,65 @@ func TestTwoFailuresAreNormal(t *testing.T) {
 	}
 }
 
+func TestFailingToolCall(t *testing.T) {
+	t0 := time.Now()
+	cmds := []Command{
+		{Seq: 1, At: t0.Add(time.Second), Text: "WebFetch https://example.com", Tool: "WebFetch", Failed: true, Output: "timeout"},
+		{Seq: 2, At: t0.Add(2 * time.Second), Text: "WebFetch https://example.com", Tool: "WebFetch", Failed: true, Output: "timeout"},
+		{Seq: 3, At: t0.Add(3 * time.Second), Text: "WebFetch https://example.com", Tool: "WebFetch", Failed: true, Output: "timeout"},
+	}
+	r := Detect(nil, cmds, nil, Config{})
+	f := requireFinding(t, r, "failing")
+	if f.Severity != High || !strings.Contains(f.Message, "failed 3 times") || !strings.Contains(f.Message, "same error") {
+		t.Errorf("got %s (severity %d)", f, f.Severity)
+	}
+	for _, f := range r.Findings {
+		if f.Kind == "refetch" {
+			t.Errorf("failing already covers this URL, should not also flag refetch: %s", f)
+		}
+	}
+}
+
+func TestRefetchSameURLAcrossTools(t *testing.T) {
+	t0 := time.Now()
+	cmds := []Command{
+		{Seq: 1, At: t0.Add(time.Second), Text: "WebFetch https://example.com/docs", Tool: "WebFetch"},
+		{Seq: 2, At: t0.Add(2 * time.Second), Text: "mcp__context__web-scrape https://example.com/docs/", Tool: "mcp__context__web-scrape"},
+		{Seq: 3, At: t0.Add(3 * time.Second), Text: "WebFetch https://example.com/docs#top", Tool: "WebFetch"},
+	}
+	f := requireFinding(t, Detect(nil, cmds, nil, Config{}), "refetch")
+	if f.Severity != Medium || f.String() != "`https://example.com/docs`: fetched 3 times" {
+		t.Errorf("got %s (severity %d)", f, f.Severity)
+	}
+	if fmt.Sprint(f.Actions) != "[1 2 3]" {
+		t.Errorf("actions: %v", f.Actions)
+	}
+}
+
+func TestRefetchSuccessfulRepeats(t *testing.T) {
+	t0 := time.Now()
+	cmds := []Command{
+		{Seq: 1, At: t0.Add(time.Second), Text: "WebSearch rust async", Tool: "WebSearch"},
+		{Seq: 2, At: t0.Add(2 * time.Second), Text: "WebSearch rust async", Tool: "WebSearch"},
+		{Seq: 3, At: t0.Add(3 * time.Second), Text: "WebSearch rust  async", Tool: "WebSearch"},
+	}
+	f := requireFinding(t, Detect(nil, cmds, nil, Config{}), "refetch")
+	if f.Message != "fetched 3 times" || f.Subject() != "`rust async`" {
+		t.Errorf("got %s", f)
+	}
+}
+
+func TestTwoFetchesAreNormal(t *testing.T) {
+	t0 := time.Now()
+	cmds := []Command{
+		{Seq: 1, At: t0.Add(time.Second), Text: "WebFetch https://example.com", Tool: "WebFetch"},
+		{Seq: 2, At: t0.Add(2 * time.Second), Text: "WebFetch https://example.com", Tool: "WebFetch"},
+	}
+	if r := Detect(nil, cmds, nil, Config{}); len(r.Findings) != 0 {
+		t.Errorf("two fetches are normal: [%s]", kinds(r))
+	}
+}
+
 func TestFailingCommandSameErrorOutput(t *testing.T) {
 	exit1 := 1
 	t0 := time.Now()

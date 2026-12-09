@@ -206,7 +206,7 @@ show a clickable `via Edit` / `via Bash` tag.
 ## Loop detection
 
 Agents often get stuck: they edit a function, run the tests, see the same
-failure, and edit it again. tracelet looks for five patterns:
+failure, and edit it again. tracelet looks for six patterns:
 
 | Pattern | What it means | Severity |
 |---|---|---|
@@ -214,7 +214,8 @@ failure, and edit it again. tracelet looks for five patterns:
 | **rewrite** | 3+ edits in a row changed the same lines (within 2 lines) | medium; high at 4+ |
 | **ping-pong** | 3+ round trips between the same two files, e.g. code ↔ test | medium |
 | **churn** | 4+ edits, and the lines changed add up to 4× or more the file's net change | medium |
-| **failing** | The same command failed 3+ times (notes `same error` when outputs match) | high if it never passed afterwards, else medium |
+| **failing** | The same command, search or tool failed 3+ times (notes `same error` when outputs match) | high if it never passed afterwards, else medium |
+| **refetch** | The same URL or query was fetched 3+ times (WebFetch, WebSearch, MCP web tools) | medium; high if every attempt failed |
 
 These are hints, not verdicts: iterating on a file is normal, and the
 thresholds aim to flag only patterns worth a second look. `tracelet run` and
@@ -439,7 +440,7 @@ tracelet pr --hide-prompts   # leave out prompts and session labels
 During and after a session, tracelet reads matching transcripts and merges them
 into the timeline and turns: human prompts, assistant replies and thinking
 blocks, shell commands with exit codes, durations and error snippets, file
-edits, subagent actions, token usage, and cost.
+edits, MCP and web-tool arguments, subagent actions, token usage, and cost.
 
 | Agent | How |
 |---|---|
@@ -635,7 +636,7 @@ export error and leave the recording in the local database.
 - [x] File-change timeline during a session (`fsnotify` + git blobs)
 - [x] Agent transcripts: Claude Code (including subagents, failure outputs, reasoning, per-turn cost) and `$TRACELET_EVENTS`
 - [x] Turn grouping & causal action → file-step attribution
-- [x] Loop detection: reverts, same-line rewrites, ping-pong, churn, repeated failing commands (`same error`)
+- [x] Loop detection: reverts, same-line rewrites, ping-pong, churn, repeated failing commands (`same error`), refetch of the same URL/query
 - [x] Interactive TUI (Bubble Tea) with split-pane live preview & `Turns` tab
 - [x] Repo rules (`.tracelet.yml`)
 - [x] Live alerts while the agent runs, to you and to Claude Code (`tracelet hook`)
