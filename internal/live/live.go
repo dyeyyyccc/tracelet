@@ -168,7 +168,8 @@ func (m *Monitor) Check() {
 }
 
 // commands re-reads transcripts that changed since the last check and
-// returns every command found so far. grew reports whether any changed.
+// returns every command, search and tool call found so far. grew reports
+// whether any changed.
 func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 	w := transcript.Window{Repo: m.cfg.Repo, Start: m.cfg.Start, End: time.Now()}
 	var all []transcript.Action
@@ -205,8 +206,12 @@ func (m *Monitor) commands() (cmds []loops.Command, hasTranscript, grew bool) {
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].At.Before(all[j].At) })
 	for i, a := range all {
-		if a.Kind == transcript.Command {
-			cmds = append(cmds, loops.Command{Seq: i + 1, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output})
+		switch a.Kind {
+		case transcript.Command, transcript.Search, transcript.Tool:
+			cmds = append(cmds, loops.Command{
+				Seq: i + 1, At: a.At, Text: a.Summary, Tool: a.Tool,
+				Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output,
+			})
 		}
 	}
 	return cmds, hasTranscript, grew

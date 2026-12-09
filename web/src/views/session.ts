@@ -226,6 +226,12 @@ export class SessionView {
       metas.push(meta('Tokens', `${tokens(u.output)} out · ${tokens(u.input)} in · ${tokens(u.cache_read)} cache`));
     }
     if (s.cost_usd !== null) metas.push(meta('Cost', cost(s.cost_usd)));
+    if (d.web && d.web.fetches) {
+      const parts = [`${d.web.fetches} ${plural(d.web.fetches, 'fetch', 'fetches')}`];
+      if (d.web.failed) parts.push(`${d.web.failed} failed`);
+      if (d.web.domains.length) parts.push(d.web.domains.join(', '));
+      metas.push(meta('Web', parts.join(' · ')));
+    }
     metas.push(meta('Started', new Date(s.started_at).toLocaleString()));
 
     return h(
@@ -432,7 +438,8 @@ export class SessionView {
         h('div', { class: 'lbl' }, 'What tracelet looks for'),
         h('p', null, h('b', null, 'revert'), ': a file went back to earlier content. ', h('b', null, 'rewrite'), ': 3+ edits in a row to the same lines. ',
           h('b', null, 'ping-pong'), ': round trips between two files. ', h('b', null, 'churn'), ': many edits for little net change. ',
-          h('b', null, 'failing'), ': the same command failed 3+ times.'),
+          h('b', null, 'failing'), ': the same command, search or tool failed 3+ times. ',
+          h('b', null, 'refetch'), ': the same URL or query was fetched 3+ times.'),
         h('p', null, 'Iterating is normal; these flag patterns worth a second look.'),
       ),
     );

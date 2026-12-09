@@ -120,12 +120,7 @@ func DetectLoops(s *store.Session, events []store.Event, actions []store.Action)
 		steps[i] = loops.Step{Seq: e.Seq, At: e.At, Path: e.Path, Kind: e.Kind, Blob: e.Blob,
 			Insertions: e.Insertions, Deletions: e.Deletions}
 	}
-	var cmds []loops.Command
-	for _, a := range actions {
-		if a.Kind == transcript.Command {
-			cmds = append(cmds, loops.Command{Seq: a.Seq, At: a.At, Text: a.Summary, Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output})
-		}
-	}
+	cmds := loopCommands(actions)
 	if len(steps) == 0 && len(cmds) == 0 {
 		return loops.Result{}, nil
 	}
@@ -138,6 +133,22 @@ func DetectLoops(s *store.Session, events []store.Event, actions []store.Action)
 		src = g
 	}
 	return loops.Detect(steps, cmds, src, loops.Config{}), nil
+}
+
+// loopCommands is the transcript actions loop detection can see: shell
+// commands, searches and other tool calls (including MCP web tools).
+func loopCommands(actions []store.Action) []loops.Command {
+	var cmds []loops.Command
+	for _, a := range actions {
+		switch a.Kind {
+		case transcript.Command, transcript.Search, transcript.Tool:
+			cmds = append(cmds, loops.Command{
+				Seq: a.Seq, At: a.At, Text: a.Summary, Tool: a.Tool,
+				Failed: a.Failed, ExitCode: a.ExitCode, Output: a.Output,
+			})
+		}
+	}
+	return cmds
 }
 
 // runningFiles works out a running session's net changes from its timeline,

@@ -166,6 +166,13 @@ type detailJSON struct {
 	Rules           []ruleJSON      `json:"rules"`
 	RulesError      string          `json:"rules_error"`
 	RulesFrom       string          `json:"rules_from"`
+	Web             *webJSON        `json:"web,omitempty"`
+}
+
+type webJSON struct {
+	Fetches int      `json:"fetches"`
+	Failed  int      `json:"failed"`
+	Domains []string `json:"domains"`
 }
 
 type diffJSON struct {
@@ -291,6 +298,10 @@ func toDetail(r *report.Report, verbose bool) detailJSON {
 				Message: f.Message, Steps: nonNil(f.Steps), Actions: nonNil(f.Actions)})
 		}
 		d.Loops = append(d.Loops, gj)
+	}
+
+	if w := r.Web(); w.Fetches > 0 {
+		d.Web = &webJSON{Fetches: w.Fetches, Failed: w.Failed, Domains: nonNil(w.Domains)}
 	}
 
 	if r.RulesErr != nil {

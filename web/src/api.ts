@@ -147,6 +147,8 @@ export interface Detail {
   rules: RuleFinding[];
   rules_error: string;
   rules_from: string;
+  /** Built-in and MCP web fetches; omitted when the session made none. */
+  web?: { fetches: number; failed: number; domains: string[] };
 }
 
 export interface DiffResult {

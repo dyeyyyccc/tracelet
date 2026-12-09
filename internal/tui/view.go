@@ -204,6 +204,9 @@ func (m Model) viewDetail() string {
 	if s.CostUSD != nil {
 		info = append(info, format.Cost(*s.CostUSD))
 	}
+	if w := r.Web(); w.Fetches > 0 {
+		info = append(info, w.String())
+	}
 
 	var loopLine string
 	switch n := len(r.Loops.Findings); {

@@ -81,6 +81,9 @@ func printHeader(r *report.Report) {
 	if s.CostUSD != nil {
 		fmt.Printf("  cost      %s %s\n", formatCost(*s.CostUSD), dim("(as reported by the agent)"))
 	}
+	if w := r.Web(); w.Fetches > 0 {
+		fmt.Printf("  web       %s\n", w)
+	}
 }
 
 // printFiles lists the net changes, with how many times each file was

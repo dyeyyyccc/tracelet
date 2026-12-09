@@ -139,3 +139,27 @@ func TestTimelineMergesAndFilters(t *testing.T) {
 		t.Errorf("a.go edit count = %d, want 3", n)
 	}
 }
+
+func TestWebStats(t *testing.T) {
+	r := &Report{Actions: []store.Action{
+		{Kind: "search", Tool: "WebFetch", Summary: "WebFetch https://example.com/a"},
+		{Kind: "search", Tool: "WebFetch", Summary: "WebFetch https://example.com/b", Failed: true},
+		{Kind: "tool", Tool: "mcp__context__web-scrape", Summary: "mcp__context__web-scrape https://docs.rs/foo"},
+		{Kind: "search", Tool: "WebSearch", Summary: "WebSearch rust async"},
+		{Kind: "search", Tool: "Grep", Summary: "Grep foo"},
+		{Kind: "command", Tool: "Bash", Summary: "curl https://example.com"},
+	}}
+	w := r.Web()
+	if w.Fetches != 4 || w.Failed != 1 {
+		t.Fatalf("Web() = %+v, want 4 fetches / 1 failed", w)
+	}
+	if got := strings.Join(w.Domains, " "); got != "example.com docs.rs" {
+		t.Errorf("domains = %q", got)
+	}
+	if w.String() != "4 fetches · 1 failed · example.com, docs.rs" {
+		t.Errorf("String = %q", w.String())
+	}
+	if (&Report{}).Web().String() != "" {
+		t.Error("no web tools should print nothing")
+	}
+}
